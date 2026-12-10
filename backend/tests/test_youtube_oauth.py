@@ -96,3 +96,25 @@ def test_callback_code_is_redacted_from_access_log():
         ('127.0.0.1', 'GET', '/api/youtube/oauth/callback?code=private-code&state=nonce', '1.1', 200), None)
     RedactOAuthCallback().filter(record)
     assert 'private-code' not in record.getMessage()
+
+
+def test_frontend_callback_relay_uses_original_pkce_and_single_use(oauth, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routes import youtube_oauth_routes as routes
+    monkeypatch.setattr(routes, 'oauth', oauth)
+    post = Mock(return_value=Mock(ok=True, json=lambda: {
+        'access_token': 'private-access', 'refresh_token': 'private-refresh', 'expires_in': 3600}))
+    monkeypatch.setattr('app.services.youtube_oauth_service.requests.post', post)
+    query = parse_qs(urlsplit(oauth.begin(136, 'http://localhost:3001')['auth_url']).query)
+    app = FastAPI()
+    app.include_router(routes.router)
+    client = TestClient(app)
+    payload = {'code': 'private-code', 'state': query['state'][0]}
+    response = client.post('/youtube/oauth/complete', json=payload, headers={'origin': 'http://localhost:3000'})
+    assert response.json() == {'connected': True, 'origin': 'http://localhost:3001'}
+    assert 'private-' not in response.text
+    assert post.call_args.kwargs['data']['code_verifier']
+    assert client.post('/youtube/oauth/complete', json=payload).status_code == 400
+    assert client.post('/youtube/oauth/complete', json=payload,
+        headers={'origin': 'https://unrelated.example'}).status_code == 403

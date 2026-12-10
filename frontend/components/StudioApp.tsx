@@ -13,6 +13,9 @@ import { ProcessingQueuePanel } from '@/components/ProcessingQueuePanel';
 import { enqueueExistingProject } from '@/lib/processingQueueApi';
 import { StudioDashboard } from '@/components/StudioDashboard';
 import { LongVideoPlanner } from '@/components/LongVideoPlanner';
+import { ComedyShortsStudio } from '@/components/ComedyShortsStudio';
+import { STUDIO_MODULES, type StudioView } from '@/lib/studioModules';
+import { FanTheoryStudio } from '@/components/FanTheoryStudio';
 import { CreateProjectModal } from "@/components/CreateProjectModal";
 import { ScriptEditor } from "@/components/ScriptEditor";
 import { CinematicReviewPanel } from "@/components/CinematicReviewPanel";
@@ -47,10 +50,10 @@ const WORKFLOW_STEPS = [
   { id: "trailers", stepNumber: 2, label: "2. Trailers & Clips", icon: Video },
   { id: "scenes", stepNumber: 3, label: "3. Gemini Scenes", icon: Scissors },
   { id: "script", stepNumber: 4, label: "4. Hindi Script", icon: FileText },
-  { id: "voice", stepNumber: 5, label: "5. Sarvam Voice", icon: Mic },
+  { id: "voice", stepNumber: 5, label: "5. Voice", icon: Mic },
   { id: "thumbnail", stepNumber: 6, label: "6. Thumbnail", icon: ImageIcon },
   { id: "video", stepNumber: 7, label: "7. 9:16 Video", icon: Clapperboard },
-  { id: "upload", stepNumber: 8, label: "8. YouTube Upload", icon: Upload },
+  { id: "upload", stepNumber: 8, label: "8. Publish Videos", icon: Upload },
 ];
 
 const LOCAL_STORAGE_KEY = "movie_studio_saved_projects";
@@ -74,7 +77,7 @@ function saveStoredProjects(projs: Project[]) {
   } catch {}
 }
 
-type StudioView = 'dashboard' | 'movies' | 'lineups' | 'studio' | 'uploads' | 'queue' | 'long-videos';
+
 
 export function StudioApp({ view }: { view: StudioView }) {
   return <Suspense fallback={<div role="status" className="p-6 text-sm text-slate-400">Loading Movie Studio…</div>}><StudioAppContent view={view} /></Suspense>;
@@ -234,15 +237,7 @@ function StudioAppContent({ view }: { view: StudioView }) {
     selectProject(id);
     router.push(`/studio?project=${id}`);
   }
-  const pageInfo = {
-    dashboard: ['Dashboard', 'Your movies, projects and publishing workflow in one place.'],
-    'long-videos': ['Long Videos', 'Plan a seven-movie cinematic review for your channel.'],
-    movies: ['Movie Search', 'Select a movie to add it to the automatic processing queue. One movie per Short.'],
-    queue: ['Processing Queue', 'Movies process automatically, one at a time.'],
-    lineups: ['My Lineups', 'Open a saved project to continue creating your Short.'],
-    studio: ['Shorts Studio', 'Trailers, scenes, script, voice, thumbnail and video — step by step.'],
-    uploads: ['YouTube Uploads', 'Upload privately, review the thumbnail and copyright checks, then schedule.'],
-  }[view];
+  const pageInfo = STUDIO_MODULES.find(module => module.id === view)!;
 
   return (
     <div className="studio-shell min-h-screen bg-slate-950 flex flex-col text-slate-100">
@@ -259,7 +254,7 @@ function StudioAppContent({ view }: { view: StudioView }) {
         {/* Right Column: Active Studio Workspace */}
         <section className="flex min-w-0 flex-col gap-3">
           <div className="flex flex-wrap items-end justify-between gap-3 py-0.5">
-            <div>{view !== 'dashboard' && <p className="mb-1 text-[10px] text-slate-500">Workspace / {pageInfo[0]}</p>}<h1 className="text-xl font-bold tracking-tight text-white">{pageInfo[0]}</h1><p className="mt-1 max-w-2xl text-xs text-slate-400">{pageInfo[1]}</p></div>
+            <div>{view !== 'dashboard' && <p className="mb-1 text-[10px] text-slate-500">Workspace / {pageInfo.label}</p>}<h1 className="text-xl font-bold tracking-tight text-white">{pageInfo.label}</h1><p className="mt-1 max-w-2xl text-xs text-slate-400">{pageInfo.description}</p></div>
             {(view === 'studio' || view === 'uploads') && projects.length > 0 && <label className="w-full text-xs font-semibold text-slate-400 sm:w-64">Active lineup
               <select aria-label="Active lineup" value={activeProjectId || ''} onChange={event => { const id = Number(event.target.value); selectProject(id); router.push(`/${view}?project=${id}`); }} className="mt-1 w-full rounded-xl border border-white/10 bg-slate-900 p-3 text-sm text-white">
                 {activeProjectId && !projects.some(project => project.id === activeProjectId) && <option value={activeProjectId}>Selected project #{activeProjectId}</option>}
@@ -271,6 +266,8 @@ function StudioAppContent({ view }: { view: StudioView }) {
           {isLoadingProject && (view === 'studio' || view === 'uploads') && <p role="status" className="text-xs text-slate-400">Loading selected lineup…</p>}
           {view === 'dashboard' && <StudioDashboard projects={projects} onOpenProject={openProject} />}
           {view === 'long-videos' && <LongVideoPlanner projects={projects} />}
+          {view === 'comedy-shorts' && <ComedyShortsStudio />}
+          {view === 'fan-theories' && <FanTheoryStudio />}
           {view === 'movies' && <MovieDiscovery />}
           {view === 'queue' && <ProcessingQueuePanel />}
           {view === 'lineups' && <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60"><ProjectList projects={projects} activeProjectId={activeProjectId} onSelectProject={openProject} onDeleteProject={handleDeleteProject} isLoading={isLoadingList} grid /></div>}

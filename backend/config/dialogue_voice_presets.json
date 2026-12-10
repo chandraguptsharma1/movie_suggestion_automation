@@ -1,0 +1,33 @@
+{
+  "default": "anuj_siya_movie_discussion",
+  "presets": {
+    "anuj_siya_movie_discussion": {
+      "provider": "cartesia",
+      "language": "hi",
+      "male": {
+        "name": "Anuj",
+        "voice_id": "7e8cb11d-37af-476b-ab8f-25da99b18644"
+      },
+      "female": {
+        "name": "Siya",
+        "voice_id": "4459a9a5-69d6-4680-b970-e13dc51845b6"
+      },
+      "delivery": "Energetic, friendly movie discussion. Clear questions, quick reactions, short pauses. Avoid whispered horror narration and drawn-out ellipses.",
+      "pace": {
+        "setup": 1.12,
+        "discussion": 1.2,
+        "action": 1.25,
+        "reveal": 1.13
+      },
+      "turn_gap_seconds": 0.075,
+      "target_video_seconds": 178.9,
+      "visuals": "Script-aligned footage, comic panels and concept artwork in a large framed portrait window. Crop into the footage around the subject; do not fit the entire widescreen clip as a small strip. Keep faces inside the crop and avoid full-screen stretching.",
+      "thumbnail_aspect_ratio": "9:16",
+      "thumbnail_resolution": "1080x1920",
+      "source_card_policy": "Exclude trailer title/promo cards, release dates, THIS SUMMER, COMING SOON, logos and credits from the whole clip, including transitions. Validate source frames with trailer_card_guard and reject unchecked cached clips. Never skip black frames by extending into unchecked source footage.",
+      "visual_diversity": "Do not repeat image assets or overlapping footage intervals to fill duration. Review actual frame content against each narration beat; a different crop of the same image is not a new visual. Use multiple relevant sources, separate comic panels, distinct concept clues, and a purposeful ending. If unique matching footage is insufficient, acquire more assets rather than loop a small catalog. Validate the final timeline with visual_diversity.validate_unique_visuals.",
+      "editorial_style": "Analytical male/female question-and-answer discussion. Respond to each other, challenge competing explanations, distinguish observed evidence from conditional hypotheses. Do not invent scenes, character dialogue, secret plans, motives, rescues or endings. Give viewers enough context to form a theory and ask for their reasoning; do not claim to reveal the plot. Illustrative footage and comic references do not confirm a film event.",
+      "shorts_duration_policy": "Keep the complete muxed Shorts export at or below 179 seconds including cover and audio padding. YouTube reported an exactly 180-second local export as PT3M1S. Verify processed YouTube duration and actual Shorts classification before treating the upload as complete."
+    }
+  }
+}

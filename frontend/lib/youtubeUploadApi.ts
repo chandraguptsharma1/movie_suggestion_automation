@@ -78,7 +78,11 @@ async function request<T>(id: string | number, suffix = '', body?: unknown): Pro
   }
 }
 
-export const getUploadJob = (id: string | number) => request<{ job: UploadJob | null }>(id);
+export interface MediaArchive {
+  state: string; uploaded_at: number; cleaned_at?: number; error?: string;
+  record?: { video_url: string } | null;
+}
+export const getUploadJob = (id: string | number) => request<{ job: UploadJob | null; archive?: MediaArchive | null; archive_configured?: boolean }>(id);
 export const checkUploadFile = (id: string | number) => request<UploadPreflight>(id, '/preflight');
 export const uploadToYouTube = (id: string | number, metadata: {
   title: string; description: string; tags: string[]; category_id: string; made_for_kids: boolean;

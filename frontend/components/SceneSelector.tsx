@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Project, SceneItem } from "@/lib/types";
-import { API_BASE_URL, selectScenes, updateScenes } from "@/lib/api";
+import { API_BASE_URL, selectScenes, updateScenes, withStudioKey } from "@/lib/api";
 import {
   Sparkles,
   Clapperboard,
@@ -327,7 +327,7 @@ export function SceneSelector({ project, onProjectUpdated }: SceneSelectorProps)
                           </button>
                           {previewScene === sceneIndex && sc.source_video_path && <video controls autoPlay muted playsInline preload="metadata"
                             key={`${sc.source_video_path}-${sc.start_seconds}`}
-                            src={`${API_BASE_URL}/projects/${project.id}/source-video/${sourceVideos.findIndex(v => v.local_path === sc.source_video_path)}`}
+                            src={withStudioKey(`${API_BASE_URL}/projects/${project.id}/source-video/${sourceVideos.findIndex(v => v.local_path === sc.source_video_path)}`)}
                             onLoadedMetadata={e => { e.currentTarget.currentTime = sc.start_seconds; }}
                             onTimeUpdate={e => { if (e.currentTarget.currentTime >= sc.end_seconds) e.currentTarget.pause(); }}
                             className="w-full rounded-lg bg-black" />}

@@ -1,3 +1,12 @@
+---
+title: Movie Suggestion Studio
+emoji: 🎬
+colorFrom: red
+colorTo: amber
+sdk: docker
+app_port: 7860
+---
+
 # Movie Suggestion Automation & Group Shorts Studio
 
 A specialized, fullstack AI platform for **Multi-Movie Suggestions & YouTube Shorts Automation**, completely decoupled from single-movie review pipelines.

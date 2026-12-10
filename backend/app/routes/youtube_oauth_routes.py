@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Depends
 import logging
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.database import project_repo
 from app.services.youtube_oauth_service import youtube_oauth_service as oauth
@@ -25,6 +25,20 @@ logging.getLogger('uvicorn.access').addFilter(RedactOAuthCallback())
 
 class ConnectRequest(BaseModel):
     project_id: int
+
+
+class CompleteRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=8192)
+    state: str = Field(min_length=1, max_length=128)
+
+
+@router.post('/complete')
+def complete(payload: CompleteRequest):
+    """A registered frontend loopback URI can relay its callback without logging credentials."""
+    try:
+        return {'connected': True, 'origin': oauth.complete(payload.code, payload.state)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post('/start')

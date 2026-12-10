@@ -121,7 +121,7 @@ def fetch_audience_reviews(project_id: int) -> Dict[str, Any]:
 
 class TriggerAutoPilotPayload(BaseModel):
     speaker: Optional[str] = "vipul_hi_social"
-    pace: Optional[float] = 1.05
+    pace: Optional[float] = 1.02
     bgm_style: Optional[str] = None
     pipeline_mode: Optional[str] = "cinematic"
     auto_upload: Optional[bool] = True
@@ -132,7 +132,7 @@ class QuickAutoGeneratePayload(BaseModel):
     category: Optional[str] = ""
     count: Optional[int] = 3
     speaker: Optional[str] = "vipul_hi_social"
-    pace: Optional[float] = 1.05
+    pace: Optional[float] = 1.02
     bgm_style: Optional[str] = None
     pipeline_mode: Optional[str] = "cinematic"
     auto_upload: Optional[bool] = True
@@ -146,7 +146,7 @@ def trigger_auto_pilot(project_id: int, payload: Optional[TriggerAutoPilotPayloa
         raise HTTPException(status_code=404, detail="Project not found")
 
     speaker = payload.speaker if payload and payload.speaker else "vipul_hi_social"
-    pace = payload.pace if payload and payload.pace else 1.05
+    pace = payload.pace if payload and payload.pace else 1.02
     bgm_style = payload.bgm_style if payload else None
     pipeline_mode = payload.pipeline_mode if payload and payload.pipeline_mode else "cinematic"
     auto_upload = payload.auto_upload if payload and payload.auto_upload is not None else True
@@ -216,7 +216,7 @@ def quick_auto_generate(payload: QuickAutoGeneratePayload) -> Dict[str, Any]:
 
     # 4. Trigger Auto-Pilot
     speaker = payload.speaker or "vipul_hi_social"
-    pace = payload.pace or 1.05
+    pace = payload.pace or 1.02
     bgm_style = payload.bgm_style
     pipeline_mode = payload.pipeline_mode or "cinematic"
     auto_upload = payload.auto_upload if payload.auto_upload is not None else True

@@ -49,6 +49,8 @@ def init_db():
             cursor.execute("ALTER TABLE projects ADD COLUMN scenes_json TEXT DEFAULT '[]'")
         if "bgm_data_json" not in cols:
             cursor.execute("ALTER TABLE projects ADD COLUMN bgm_data_json TEXT DEFAULT '{}'")
+        if "archive_json" not in cols:
+            cursor.execute("ALTER TABLE projects ADD COLUMN archive_json TEXT DEFAULT '{}'")
         conn.commit()
 
 
@@ -78,6 +80,7 @@ class ProjectRepository:
             "source_videos_json",
             "scenes_json",
             "bgm_data_json",
+            "archive_json",
         ]:
             if d.get(json_col):
                 try:

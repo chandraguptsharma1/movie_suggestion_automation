@@ -1,0 +1,11 @@
+{
+  "profile": "vipul-natural-review-v2",
+  "model": "bulbul:v4-flash",
+  "speaker": "vipul_hi_social",
+  "pace": 1.02,
+  "sample_rate": 24000,
+  "script_provider": "Gemini",
+  "approved_script": "अगर तुम्हें गाड़ियों वाली तेज रफ्तार chases पसंद हैं, तो Mad Max: Fury Road जरूर देखनी चाहिए। पूरी फिल्म एक पोस्ट-अपोकेलिप्टिक रेगिस्तान में सेट है जहाँ पानी और पेट्रोल जैसी चीजें ही सब कुछ हैं। इसमें जिस तरह के खतरनाक vehicle stunts और जबरदस्त car clashes दिखाए गए हैं, वे सचमुच देखने लायक हैं। विशाल रेगिस्तान के बीच बड़े-बड़े sandstorms और आग उगलती गाड़ियां गजब का visual बनाते हैं। अगर तुम्हें fast action पसंद है, तो इसे बिल्कुल मिस मत करना भाई।",
+  "reference_audio": "approved_vipul_sample.mp3",
+  "direction": "Natural, friendly Hindi movie recommendation; genuine English words and film names in Latin script; concrete reasons to watch; no trailer-announcer delivery, forced hype or invented personal viewing. Generate complete narration in one flow; no artificial pauses between separately generated beats."
+}

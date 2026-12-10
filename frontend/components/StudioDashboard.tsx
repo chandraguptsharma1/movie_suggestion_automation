@@ -64,7 +64,7 @@ export function StudioDashboard({ projects, onOpenProject }: { projects: Project
     { label: 'Saved projects', value: projects.length, icon: Film, detail: 'Your workspace', color: 'text-slate-300' },
     { label: 'Videos ready', value: ready.length, icon: CheckCircle2, detail: 'Local exports', color: 'text-teal-300' },
     { label: 'In processing', value: queue ? working.length : '—', icon: ListVideo, detail: 'One movie at a time', color: 'text-amber-300' },
-    { label: 'Scheduled', value: releases ? scheduled.length : '—', icon: Clock3, detail: '6:30 PM IST releases', color: 'text-violet-300' },
+    { label: 'Scheduled', value: releases ? scheduled.length : '—', icon: Clock3, detail: '12:30 PM / 6:30 PM IST releases', color: 'text-violet-300' },
   ];
   return <div className="space-y-3">
     {notice && <p role="status" className="rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">{notice}</p>}
@@ -73,6 +73,10 @@ export function StudioDashboard({ projects, onOpenProject }: { projects: Project
       <span className={`rounded-lg bg-white/[.04] p-2 ${stat.color}`}><stat.icon className="h-4 w-4" /></span>
     </div>)}</div>
 
+    <Link href="/fan-theories" className={`${panel} group flex items-center gap-3 p-4 transition hover:border-violet-400/40`}>
+      <span className="rounded-xl bg-violet-500/10 p-2.5 text-violet-300"><Clapperboard className="h-5 w-5" /></span>
+      <div className="min-w-0 flex-1"><p className="font-semibold text-white">Fan theory automation</p><p className="mt-1 text-xs text-slate-400">Monitor a channel. Research fresh theories. Generate and upload videos.</p></div><ArrowUpRight className="h-4 w-4 shrink-0 text-violet-300" />
+    </Link>
     <div className="grid gap-3 md:grid-cols-2">
       <Link href="/movies" className={`${panel} group flex min-w-0 items-center gap-3 p-3 transition hover:border-rose-400/40`}>
         <span className="rounded-xl bg-rose-500/10 p-2.5 text-rose-300"><Clapperboard className="h-5 w-5" /></span>
@@ -98,11 +102,11 @@ export function StudioDashboard({ projects, onOpenProject }: { projects: Project
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
         <section className={`${panel} p-3.5`}>
-          <div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-white">Publishing</h2><span className="rounded bg-violet-400/10 px-1.5 py-0.5 text-[10px] text-violet-200">18:30 IST</span></div>
+          <div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-white">Publishing</h2><span className="rounded bg-violet-400/10 px-1.5 py-0.5 text-[10px] text-violet-200">12:30 / 18:30 IST</span></div>
           <p className="mt-1 text-[11px] text-slate-500">Next available day after Studio review.</p>
           <div className="mt-3 space-y-2.5">{scheduled.slice(0, 3).map(release => {
             const project = projects.find(item => item.id === release.project_id);
-            return <Link key={release.project_id} href={`/uploads?project=${release.project_id}`} className="flex items-center gap-2.5 rounded-lg bg-slate-950/50 p-2 hover:bg-slate-800/50"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-300" /><span className="min-w-0 flex-1"><span className="block truncate text-xs text-slate-200">{project?.movies_json?.[0]?.title || `Project #${release.project_id}`}</span><span className="mt-0.5 block text-[10px] text-slate-500">{release.publish_at ? new Date(release.publish_at).toLocaleDateString('en-IN', {day:'numeric',month:'short',timeZone:'Asia/Kolkata'}) : 'Date unavailable'} · 6:30 PM IST</span></span><ArrowUpRight className="h-3 w-3 text-slate-600" /></Link>;
+            return <Link key={release.project_id} href={`/uploads?project=${release.project_id}`} className="flex items-center gap-2.5 rounded-lg bg-slate-950/50 p-2 hover:bg-slate-800/50"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-300" /><span className="min-w-0 flex-1"><span className="block truncate text-xs text-slate-200">{project?.movies_json?.[0]?.title || `Project #${release.project_id}`}</span><span className="mt-0.5 block text-[10px] text-slate-500">{release.publish_at ? new Date(release.publish_at).toLocaleString('en-IN', {day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'}) : 'Date unavailable'} IST</span></span><ArrowUpRight className="h-3 w-3 text-slate-600" /></Link>;
           })}{!scheduled.length && <p className="py-2 text-xs text-slate-500">{releases ? 'No scheduled videos yet.' : 'Waiting for publishing status…'}</p>}</div>
           <div className="mt-3 flex justify-between border-t border-white/[.06] pt-2.5 text-[11px] text-slate-400"><span>{releases ? waiting.length : '—'} awaiting checks</span><Link href="/uploads" className="text-violet-300">Open uploads →</Link></div>
         </section>

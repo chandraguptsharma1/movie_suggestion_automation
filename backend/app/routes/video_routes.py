@@ -54,11 +54,42 @@ def compose_video(project_id: int, payload: Optional[ComposeVideoRequest] = None
     try:
         scenes = project.get("scenes_json") or []
         captions_path = None
+        if (project.get('script_data_json') or {}).get('mode') == 'fan_theory_visual':
+            scenes = [{**scene, **({'cinematic_zoom': foreground_zoom} if foreground_zoom is not None else {}),
+                **({'cinematic_width': foreground_width} if foreground_width is not None else {})}
+                if scene.get('selection_method') != 'openrouter_generated_concept' else scene for scene in scenes]
+            folder = settings.storage_path / 'visual_editions' / f'project_{project_id}'
+            captions = folder / 'visual_captions.ass'
+            visual = project['script_data_json'].get('visual') or {}
+            for item in visual.get('artwork') or []:
+                path = Path(item.get('clip_path') or '')
+                if path.is_file() and path.resolve().is_relative_to(folder.resolve()):
+                    local_paths.append(str(path))
+            if not captions.is_file():
+                raise ValueError('Visual edition captions are missing. Retry the visual edition first.')
+            if abs(video_composer_service._probe_video_duration(voice_path) - (visual.get('storyboard') or {}).get('duration', 0)) > .1:
+                raise ValueError('Narration changed. Create a new visual edition to align the artwork and captions.')
+            captions_path = str(captions)
         if (project.get('script_data_json') or {}).get('mode') == 'cinematic':
             captions = settings.final_videos_dir / f'project_{project_id}' / 'cinematic' / 'captions.ass'
             beats = (project.get('script_data_json') or {}).get('cinematic_beats') or []
             if not captions.is_file() or not beats or abs(video_composer_service._probe_video_duration(voice_path) - beats[-1]['end']) > .1:
-                raise ValueError('Cinematic captions no longer match narration. Create a cinematic version from the original lineup again.')
+                from app.services.cinematic_review_service import retime_narration, write_captions
+                metadata = project.get('script_data_json') or {}
+                source = project_repo.get_by_id(metadata.get('cinematic_source_id'))
+                if not source:
+                    raise ValueError('Original cinematic source project is missing.')
+                catalog = [s for s in source.get('scenes_json') or []
+                           if Path(s.get('source_video_path') or '').is_file()]
+                scenes, beats = retime_narration(project, catalog,
+                    video_composer_service._probe_video_duration(voice_path), settings.shorts_fps)
+                captions.parent.mkdir(parents=True, exist_ok=True)
+                title = (project.get('movies_json') or [{}])[0].get('title', project.get('title', ''))
+                write_captions(captions, title, beats)
+                project = project_repo.update(project_id, {
+                    'scenes_json': scenes,
+                    'script_data_json': {**metadata, 'cinematic_beats': beats,
+                        'caption_timing': 'phrase estimates within measured voice beats'}})
             captions_path = str(captions)
         res = video_composer_service.compose_shorts_video(
             project_id=project_id,
@@ -80,6 +111,7 @@ def compose_video(project_id: int, payload: Optional[ComposeVideoRequest] = None
             project_id,
             {
                 "final_video_path": res["output_video_path"],
+                "scenes_json": scenes,
                 "status": "COMPLETED",
                 "progress_percent": 100,
                 "bgm_data_json": {**saved, **res.get('bgm', {})},

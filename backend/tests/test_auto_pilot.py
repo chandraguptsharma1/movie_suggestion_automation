@@ -126,7 +126,7 @@ def test_pipeline_continues_after_every_trailer_is_verified(pipeline, monkeypatc
         return {"full_script": "Test script"}
 
     script.generate_shorts_script.side_effect = generate_script
-    monkeypatch.setattr(module, "sarvam_tts_service", Mock(generate_audio=Mock(return_value={"audio_path": "voice.mp3"})))
+    monkeypatch.setattr(module, "tts_service", Mock(generate_audio=Mock(return_value={"audio_path": "voice.mp3"})))
     monkeypatch.setattr(module, "collage_thumbnail_service", Mock(generate_shorts_collage=Mock(return_value={"output_path": "thumb.jpg"})))
     monkeypatch.setattr(module, "gemini_scene_service", Mock(select_scenes_for_project=Mock(return_value=[{
         "source_video_path": "valid.mp4", "start_seconds": 15, "duration_seconds": 4,

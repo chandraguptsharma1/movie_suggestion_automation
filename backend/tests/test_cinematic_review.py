@@ -3,6 +3,16 @@ import pytest
 from app.services.cinematic_review_service import build_timeline, validate_plan, write_captions
 
 
+def test_continuous_voice_timeline_does_not_accumulate_inserted_silence():
+    beats = [{'kind': 'strength', 'scene_ids': [0]} for _ in range(8)]
+    durations = [1.127] * 8
+    clips, timed = build_timeline(beats, [{'start_seconds': 0, 'duration_seconds': 5}],
+                                  durations, continuous=True)
+    assert timed[-1]['end'] == pytest.approx(sum(durations), abs=1 / 30)
+    assert sum(c['duration_seconds'] for c in clips) == pytest.approx(timed[-1]['end'])
+    assert all(a['end'] == pytest.approx(b['start']) for a, b in zip(timed, timed[1:]))
+
+
 def test_timeline_is_frame_aligned_and_never_exceeds_scene_bounds():
     catalog = [{'start_seconds': 4.1, 'duration_seconds': 2.73}, {'start_seconds': 9, 'duration_seconds': 3.8}]
     beats = [{'kind': 'hook', 'scene_ids': [0, 1]}, {'kind': 'setup', 'scene_ids': [1, 0]}]

@@ -63,18 +63,21 @@ PRESET_CATEGORIES = [
 ]
 
 
+from app.services.gemini_key_service import generate_content, gemini_keys, can_switch_key
+from app.services.openrouter_service import openrouter_service
+
+
 class SuggestionService:
     def __init__(self):
-        self.api_key = settings.gemini_api_key
         self.model = settings.gemini_model
 
     def get_categories(self) -> List[Dict[str, Any]]:
         return PRESET_CATEGORIES
 
     def suggest_movies(self, category: str, count: int = 3) -> List[Dict[str, Any]]:
-        """Suggest movies for a category using Gemini AI and enrich with TMDB data."""
-        if not self.api_key or genai is None:
-            # Fallback to direct TMDB search if Gemini not available
+        """Suggest movies for a category using OpenRouter/Gemini AI and enrich with TMDB data."""
+        if not openrouter_service.keys.configured() and (not gemini_keys.configured() or genai is None):
+            # Fallback to direct TMDB search if no AI provider is available
             return self._fallback_tmdb_suggest(category, count)
 
         prompt = f"""You are an elite cinema curator. Recommend exactly {count} top-tier movies that perfectly match this category/theme:
@@ -95,29 +98,36 @@ Requirements:
 ```
 """
         try:
-            client = genai.Client(api_key=self.api_key)
-            models = [
-                self.model,
-                "gemini-3.5-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite",
-                "gemini-3.1-flash-lite-preview",
-                "gemini-2.5-flash",
-            ]
-            seen = set()
-            candidate_models = [m for m in models if m and not (m in seen or seen.add(m))]
             text = ""
-            for m in candidate_models:
+            if openrouter_service.keys.configured():
                 try:
-                    response = client.models.generate_content(
-                        model=m,
-                        contents=prompt,
-                    )
-                    text = response.text or ""
-                    if text:
-                        break
-                except Exception as model_err:
-                    logger.warning("Gemini model %s failed in suggestion: %s", m, model_err)
+                    text = openrouter_service.text(prompt)
+                except Exception as or_err:
+                    logger.warning("OpenRouter suggestion failed (%s); trying Gemini.", type(or_err).__name__)
+            if not text and gemini_keys.configured() and genai is not None:
+                models = [
+                    self.model,
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite",
+                    "gemini-3.5-flash",
+                    "gemini-3.1-flash-lite-preview",
+                    "gemini-2.5-flash",
+                ]
+                seen = set()
+                candidate_models = [m for m in models if m and not (m in seen or seen.add(m))]
+                for m in candidate_models:
+                    try:
+                        response = generate_content(genai,
+                            model=m,
+                            contents=prompt,
+                        )
+                        text = response.text or ""
+                        if text:
+                            break
+                    except Exception as model_err:
+                        if can_switch_key(model_err):
+                            raise
+                        logger.warning("Gemini model %s failed in suggestion (%s)", m, type(model_err).__name__)
 
             if not text:
                 return self._fallback_tmdb_suggest(category, count)

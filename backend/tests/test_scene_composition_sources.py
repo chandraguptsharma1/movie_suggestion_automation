@@ -13,6 +13,7 @@ def test_invalid_timeline_never_silently_uses_a_full_trailer(tmp_path, monkeypat
     source.write_bytes(b'video')
     voice.write_bytes(b'audio')
     service = VideoComposerService()
+    monkeypatch.setattr('app.services.trailer_card_guard.trailer_card_guard.assert_clean_clip', Mock(return_value=True))
     monkeypatch.setattr(service, '_cut_scene_segment', Mock(return_value=True))
     monkeypatch.setattr(service, '_concat_segments', Mock(return_value=False))
     monkeypatch.setattr(service, '_layout_for_source', Mock(return_value=('[0:v]null[v]', {})))

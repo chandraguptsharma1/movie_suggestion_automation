@@ -60,6 +60,9 @@ class ProcessingQueue:
         movie = json.loads(row.pop('movie_json'))
         row['title'], row['year'] = movie['title'], movie.get('year')
         project = self.repository.get_by_id(row['project_id']) if row['project_id'] else None
+        row['project_missing'] = bool(row['project_id'] and not project)
+        if row['project_missing']:
+            row['error'] = 'Project was deleted. Recreate this movie from its saved queue details to try again.'
         row['progress'] = project.get('progress_percent', 0) if project else 0
         row['step'] = project.get('notes', '') if project else 'Waiting for the previous movie'
         return row
@@ -69,11 +72,18 @@ class ProcessingQueue:
             rows = db.execute('SELECT * FROM processing_queue ORDER BY id').fetchall()
         return [self.public(dict(row)) for row in rows]
 
-    def retry(self, job_id):
+    def retry(self, job_id, recreate_project=False):
         with self.connect() as db:
-            updated = db.execute("UPDATE processing_queue SET state='QUEUED',error=NULL,updated_at=? WHERE id=? AND state='FAILED'", (now(), job_id)).rowcount
-        if not updated:
-            raise ValueError('Only failed jobs can be retried.')
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM processing_queue WHERE id=?', (job_id,)).fetchone()
+            if not row or row['state'] != 'FAILED':
+                raise ValueError('Only failed jobs can be retried.')
+            pid = row['project_id']
+            if pid and not self.repository.get_by_id(pid):
+                if not recreate_project:
+                    raise ValueError('Project was deleted. Choose Recreate & retry to create it from saved movie details.')
+                pid = None
+            db.execute("UPDATE processing_queue SET project_id=?,state='QUEUED',error=NULL,updated_at=? WHERE id=?", (pid, now(), job_id))
         self.wake.set()
 
     def claim(self):

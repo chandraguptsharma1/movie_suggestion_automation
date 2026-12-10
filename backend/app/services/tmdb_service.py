@@ -132,7 +132,18 @@ class TMDBService:
                 'total_results': None if query and genre_id is not None else total_results,
                 'sort': 'relevance' if query else sort_by}
 
-    def fetch_videos(self, tmdb_id: int, media_type: str = "movie", *, strict: bool = False) -> List[Dict[str, Any]]:
+    def is_hollywood_movie(self, tmdb_id: int) -> bool:
+        response = requests.get(f'{TMDB_BASE_URL}/movie/{int(tmdb_id)}',
+            headers=self._headers(), params=self._params(), timeout=(5, 15))
+        response.raise_for_status()
+        movie = response.json()
+        countries = set(movie.get('origin_country') or [])
+        if not countries:
+            countries = {item.get('iso_3166_1') for item in movie.get('production_countries') or []}
+        return movie.get('original_language') == 'en' and 'US' in countries
+
+    def fetch_videos(self, tmdb_id: int, media_type: str = "movie", *, strict: bool = False,
+                     video_types=("Trailer", "Teaser")) -> List[Dict[str, Any]]:
         """Fetch trailer candidates; strict callers must distinguish API failure from no results."""
         if media_type not in ('movie', 'tv') or int(tmdb_id) <= 0:
             raise ValueError('Invalid TMDB movie/TV identifier')
@@ -182,7 +193,7 @@ class TMDBService:
 
             for v in raw_videos or []:
                 if (v.get("site") == "YouTube" and v.get("key") not in seen
-                        and v.get("key") and v.get("type") in ("Trailer", "Teaser")):
+                        and v.get("key") and v.get("type") in video_types):
                     seen.add(v["key"])
                     trailers.append({
                         "key": v["key"],
@@ -195,10 +206,11 @@ class TMDBService:
             if trailers:
                 break
         trailers.sort(key=lambda x: (x["type"] != "Trailer", not x["official"]))
-        if trailers:
+        cacheable = video_types == ("Trailer", "Teaser")
+        if trailers and cacheable:
             self._save_video_cache(tmdb_id, media_type, trailers)
         elif failures and not complete_empty_response:
-            cached = self._load_video_cache(tmdb_id, media_type)
+            cached = self._load_video_cache(tmdb_id, media_type) if cacheable else None
             if cached:
                 logger.warning('TMDB unavailable for %s/%s; retrying verified trailer downloads using saved links.', media_type, tmdb_id)
                 return cached
@@ -241,6 +253,21 @@ class TMDBService:
             return trailers
         except (OSError, ValueError, KeyError, TypeError):
             return []
+
+    def fetch_released_collection_parts(self, tmdb_id):
+        """Related footage must belong to the same TMDB collection, not a name guess."""
+        from datetime import datetime, timezone
+        response = requests.get(f'{TMDB_BASE_URL}/movie/{int(tmdb_id)}', headers=self._headers(), params=self._params({}), timeout=15)
+        response.raise_for_status()
+        collection_id = (response.json().get('belongs_to_collection') or {}).get('id')
+        if not collection_id:
+            return []
+        response = requests.get(f'{TMDB_BASE_URL}/collection/{int(collection_id)}', headers=self._headers(), params=self._params({}), timeout=15)
+        response.raise_for_status()
+        today = datetime.now(timezone.utc).date().isoformat()
+        parts = [p for p in response.json().get('parts', []) if p.get('id') != tmdb_id and p.get('release_date') and p['release_date'] <= today]
+        parts.sort(key=lambda p: p['release_date'], reverse=True)
+        return [self._format_tmdb_item({**part, 'media_type': 'movie'}) for part in parts]
 
     def fetch_reviews(self, tmdb_id: int, media_type: str = "movie") -> List[Dict[str, Any]]:
         """Fetch user reviews for a movie."""

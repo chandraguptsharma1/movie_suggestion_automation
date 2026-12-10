@@ -1,4 +1,5 @@
 import threading
+import pytest
 from app.services.processing_queue_service import ProcessingQueue
 
 
@@ -71,3 +72,44 @@ def test_existing_finished_project_is_not_rendered_or_uploaded_again(tmp_path):
     q.enqueue({'tmdb_id': 1, 'title': 'Existing'}, p['id'])
     q.process_next()
     assert q.list()[0]['state'] == 'COMPLETED'
+
+
+def test_deleted_project_requires_explicit_recreation_and_keeps_queue_identity(tmp_path):
+    repo = Repository()
+    deleted = repo.create({'status': 'CREATED'})
+    calls = []
+    def process(project_id, **kwargs):
+        calls.append(project_id)
+        video = tmp_path / 'recreated.mp4'; video.write_bytes(b'finished')
+        repo.projects[project_id].update(status='COMPLETED', final_video_path=str(video))
+        return {'success': True}
+    q = ProcessingQueue(tmp_path / 'queue.db', repo, process, publisher=lambda pid: None)
+    job = q.enqueue({'tmdb_id': 123, 'title': 'Deleted movie', 'year': '2012'}, deleted['id'])
+    del repo.projects[deleted['id']]
+    q.process_next()
+    assert q.list()[0]['project_missing'] is True
+    with pytest.raises(ValueError, match='Recreate'):
+        q.retry(job['id'])
+    assert q.list()[0]['state'] == 'FAILED'
+    q.retry(job['id'], recreate_project=True)
+    assert q.list()[0]['project_id'] is None
+    with pytest.raises(ValueError, match='Only failed'):
+        q.retry(job['id'], recreate_project=True)
+    q.process_next()
+    rows = q.list()
+    assert len(rows) == 1 and rows[0]['id'] == job['id']
+    assert rows[0]['state'] == 'COMPLETED' and not rows[0]['project_missing']
+    assert len(calls) == 1
+    assert repo.projects[calls[0]]['movies_json'][0]['tmdb_id'] == 123
+
+
+def test_recreate_option_never_discards_an_existing_project(tmp_path):
+    repo = Repository()
+    existing = repo.create({'status': 'CREATED'})
+    def fail(**kwargs):
+        raise RuntimeError('Network unavailable')
+    q = ProcessingQueue(tmp_path / 'queue.db', repo, fail)
+    job = q.enqueue({'tmdb_id': 5, 'title': 'Keep project'}, existing['id'])
+    q.process_next()
+    q.retry(job['id'], recreate_project=True)
+    assert q.list()[0]['project_id'] == existing['id']

@@ -1,6 +1,7 @@
 import logging
 from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from app.services.youtube_upload_service import youtube_upload_service as service
@@ -46,7 +47,24 @@ def preflight(movie_id: int):
 
 @router.get('/{movie_id}')
 def status(movie_id: int):
-    return {'job': call(service.status, movie_id)}
+    from app.services.media_archive_service import media_archive_service
+    return {'job': call(service.status, movie_id), 'archive': media_archive_service.get(movie_id),
+            'archive_configured': media_archive_service.remote.configured,
+            'archive_worker_running': bool(media_archive_service.thread and media_archive_service.thread.is_alive())}
+
+
+@router.get('/{movie_id}/archive-video')
+def archive_video(movie_id: int):
+    from app.services.media_archive_service import media_archive_service
+    remote = media_archive_service.remote
+    archive = media_archive_service.get(movie_id)
+    if not archive or not archive.get('record'):
+        raise HTTPException(status_code=404, detail='Verified Cloudinary backup not available yet.')
+    record = archive['record']
+    response = call(remote.download, record)
+    return StreamingResponse(response.iter_content(1024 * 1024), media_type='video/mp4',
+        headers={'Content-Disposition': f'attachment; filename="review-{movie_id}.mp4"', 'Cache-Control': 'no-store'},
+        background=BackgroundTask(response.close))
 
 
 @router.post('/{movie_id}')

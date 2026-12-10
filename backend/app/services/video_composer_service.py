@@ -37,6 +37,38 @@ class VideoComposerService:
             foreground_brightness=settings.shorts_foreground_brightness, foreground_contrast=settings.shorts_foreground_contrast,
             foreground_saturation=settings.shorts_foreground_saturation)
 
+    def _chapter_layout(self, source, start, duration, crop_black_bars):
+        width, height = settings.shorts_width, settings.shorts_height
+        filters = [f'[0:v]fps={settings.shorts_fps}']
+        details = {'layout': 'full_screen'}
+        if crop_black_bars:
+            # Detect bars at the selected shot, since a trailer can mix aspect ratios.
+            sample = min(0.9, duration)
+            detected = self._run_cropdetect(source, sample_duration=sample,
+                                            start_offset=start + (duration - sample) / 2)
+            source_w, source_h = self._probe_video_dimensions(source)
+            applied = None
+            if detected:
+                crop_w, crop_h, x, y = detected
+                if crop_h >= source_h * .58 and crop_w >= source_w * .60 and (
+                        y >= 8 and abs(source_h - crop_h - 2 * y) <= 8):
+                    if x <= 4 and abs(source_w - crop_w) <= 8:
+                        applied = (crop_w, crop_h, x, y)
+                    else:
+                        # Strip symmetric top/bottom letterbox bars even when side shadows narrow crop_w.
+                        applied = (source_w, crop_h, 0, y)
+            if applied is None and (not detected or detected[1] < source_h * .58):
+                fallback = self.detect_crop_area(source)
+                if fallback.get('crop_method') == 'cropdetect' and fallback.get('crop_applied'):
+                    applied = (fallback['crop_w'], fallback['crop_h'], fallback['crop_x'], fallback['crop_y'])
+            if applied:
+                crop_w, crop_h, x, y = applied
+                filters.append(f'crop={crop_w}:{crop_h}:{x}:{y}')
+                details['letterbox_crop'] = applied
+        filters.extend([f'scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2',
+                        f'crop={width}:{height}', 'setsar=1', 'format=yuv420p[v]'])
+        return ','.join(filters), details
+
     @staticmethod
     def _end_card_filter(image_index, content_duration, width, height, fps, seconds=2.0):
         return (
@@ -198,8 +230,9 @@ class VideoComposerService:
                         "crop_expression": f"{crop_w}:{crop_h}:{crop_x}:{crop_y}",
                     }
 
-        # If video is already vertical or square, never crop letterbox bars
-        if orig_w <= orig_h or (orig_w / max(orig_h, 1)) < 1.2:
+        # If video is already vertical, square, or already 2.35:1+ ultrawide, never apply blind 16:9 letterbox fallback
+        aspect = orig_w / max(orig_h, 1)
+        if orig_w <= orig_h or aspect < 1.2 or aspect >= 2.15:
             return default_result
 
         # If standard cinematic widescreen (2.35:1 or 2.39:1 letterbox) is likely
@@ -472,6 +505,13 @@ class VideoComposerService:
         input_video_to_compose = source_video_paths[0]
         scene_layouts = {}
 
+        # Inspect actual source frames, including cached selections. Never fall
+        # through to an unchecked full trailer when no scene timeline is supplied.
+        from app.services.trailer_card_guard import trailer_card_guard
+        if not scenes:
+            for source in source_video_paths:
+                trailer_card_guard.assert_clean_clip(source, 0, self._probe_video_duration(source))
+
         # 1. Process Gemini scenes if available
         if scenes and len(scenes) > 0:
             logger.info("Composing video using %d Gemini scenes for project %s", len(scenes), project_id)
@@ -486,14 +526,26 @@ class VideoComposerService:
 
                 st = float(sc.get("start_seconds", 0.0))
                 dur = float(sc.get("duration_seconds", 3.5))
+                if sc.get('selection_method') not in ('openrouter_generated_concept', 'tavily_comic_reference'):
+                    trailer_card_guard.assert_clean_clip(src, st, dur)
                 seg_file = segments_dir / f"scene_{idx:02d}.mp4"
 
                 scene_zoom = sc.get('cinematic_zoom', foreground_zoom)
                 if scene_zoom is not None and not 1.0 <= float(scene_zoom) <= 2.0:
                     raise ValueError('Scene zoom must be between 1 and 2.')
-                layout_key = src if 'cinematic_zoom' not in sc else f'{src} [zoom={scene_zoom}]'
+                scene_width = sc.get('cinematic_width', foreground_width)
+                if scene_width is not None and not 320 <= float(scene_width) <= 1920:
+                    raise ValueError('Scene foreground width must be between 320 and 1920.')
+                full_bleed = sc.get('chapter_full_bleed') is True
+                if full_bleed:
+                    layout_key = f'{src} [chapter full screen at {st:.3f}s for {dur:.3f}s]'
+                else:
+                    layout_key = src if 'cinematic_zoom' not in sc and 'cinematic_width' not in sc else f'{src} [zoom={scene_zoom},width={scene_width}]'
                 if layout_key not in scene_layouts:
-                    scene_layouts[layout_key] = self._layout_for_source(src, crop_black_bars, scene_zoom, foreground_width)
+                    if full_bleed:
+                        scene_layouts[layout_key] = self._chapter_layout(src, st, dur, crop_black_bars)
+                    else:
+                        scene_layouts[layout_key] = self._layout_for_source(src, crop_black_bars, scene_zoom, scene_width)
 
                 # Cut clip
                 scene_filter = scene_layouts[layout_key][0]
@@ -506,6 +558,8 @@ class VideoComposerService:
                                     f'fps={settings.shorts_fps}', 'tpad=stop_mode=clone:stop_duration=0.1', f'trim=duration={dur:.9f}'])
                 if sc.get('cinematic_grade'):
                     effects.extend(['eq=contrast=1.03:saturation=1.04', 'vignette=angle=PI/8'])
+                if sc.get('chapter_grade'):
+                    effects.append('eq=brightness=-0.022:saturation=0.90:contrast=1.04:gamma_r=0.96:gamma_g=1.025:gamma_b=1.015')
                 if sc.get('cinematic_fade_in'):
                     effects.append('fade=t=in:st=0:d=0.12')
                 if sc.get('cinematic_fade_out'):

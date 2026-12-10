@@ -10,7 +10,7 @@ from app.config import settings
 from app.database import project_repo
 from app.services.collage_thumbnail_service import collage_thumbnail_service
 from app.services.gemini_scene_service import gemini_scene_service
-from app.services.sarvam_tts_service import sarvam_tts_service
+from app.services.tts_service import tts_service
 from app.services.script_service import script_service
 from app.services.trailer_downloader_service import trailer_downloader_service
 from app.services.video_composer_service import video_composer_service
@@ -18,6 +18,7 @@ from app.services.tmdb_service import tmdb_service
 from app.services.bgm_service import bgm_service
 from app.services.cinematic_review_service import cinematic_review_service
 from app.services.youtube_upload_service import youtube_upload_service
+from app.services.tavily_service import tavily_service
 import time
 import re
 
@@ -236,12 +237,37 @@ class AutoPilotService:
             logger.warning("[Auto-Upload Project %d] Exception: %s", project_id, exc)
             return {"uploaded": False, "error": str(exc)}
 
+    def _enrich_audience_reviews_with_tavily(self, project: Dict[str, Any]) -> Dict[str, Any]:
+        """Fetch grounded movie highlights/reviews via Tavily when audience_reviews_json is empty."""
+        if not tavily_service.configured():
+            return project
+        movies = project.get("movies_json") or []
+        reviews = dict(project.get("audience_reviews_json") or {})
+        changed = False
+        for movie in movies:
+            title = (movie.get("title") or "").strip()
+            if not title:
+                continue
+            key = str(movie.get("tmdb_id") or title)
+            if reviews.get(key):
+                continue
+            try:
+                hits = tavily_service.search_movie_reviews(title, movie.get("year"))
+                if hits:
+                    reviews[key] = hits
+                    changed = True
+            except Exception as exc:
+                logger.warning("Tavily movie review lookup skipped for '%s': %s", title, exc)
+        if changed:
+            return project_repo.update(project["id"], {"audience_reviews_json": reviews}) or project
+        return project
+
     def _run_cinematic_auto_pilot(
         self,
         project_id: int,
         project: Dict[str, Any],
         speaker: str = "vipul_hi_social",
-        pace: float = 1.05,
+        pace: float = 1.02,
         bgm_style: Optional[str] = None,
         auto_upload: bool = True,
         progress_callback: Optional[Callable[[int, str], None]] = None,
@@ -308,9 +334,9 @@ class AutoPilotService:
             raise RuntimeError("Need at least 3 valid trailer scenes for Cinematic Review.")
 
         # -------------------------------------------------------------
-        # STEP 4: Render Cinematic Review (8-beat script, per-beat voice,
-        #         push-in zoom, animated ASS captions, sound accents, BGM ducking)
+        # STEP 4: Enrich movie notes via Tavily & Render Cinematic Review
         # -------------------------------------------------------------
+        project = self._enrich_audience_reviews_with_tavily(project)
         update_step(60, "Composing Cinematic Review: Hindi script, beat cuts & animated captions...")
         cinematic_review_service.render(project_id, project, candidates, progress_callback=update_step)
 
@@ -347,7 +373,7 @@ class AutoPilotService:
         self,
         project_id: int,
         speaker: str = "vipul_hi_social",
-        pace: float = 1.05,
+        pace: float = 1.02,
         bgm_style: Optional[str] = None,
         pipeline_mode: str = "cinematic",
         auto_upload: bool = True,
@@ -407,6 +433,8 @@ class AutoPilotService:
         script_data = project.get("script_data_json") or {}
 
         if not script_text.strip():
+            if not is_mocked:
+                project = self._enrich_audience_reviews_with_tavily(project)
             audience_reviews = project.get("audience_reviews_json") or {}
             script_data = script_service.generate_shorts_script(
                 project_title=project.get("title", "Top Movies"),
@@ -427,12 +455,12 @@ class AutoPilotService:
         # -------------------------------------------------------------
         # STEP 3: Synthesize Sarvam AI Neural Hindi Voiceover
         # -------------------------------------------------------------
-        update_step(55, "Synthesizing Sarvam AI Bulbul neural Hindi voiceover...")
+        update_step(55, "Synthesizing Hindi voiceover (Cartesia, Sarvam fallback)...")
         voice_path = project.get("voice_audio_path") or ""
 
         if not voice_path or not Path(voice_path).exists():
             out_voice = settings.audio_dir / f"project_{project_id}" / "voice.mp3"
-            voice_res = sarvam_tts_service.generate_audio(
+            voice_res = tts_service.generate_audio(
                 text=script_text,
                 output_path=str(out_voice),
                 speaker=speaker,

@@ -31,6 +31,69 @@ def test_non_json_upload_error_includes_status_without_private_response():
     assert 'private-upload' not in message
 
 
+def test_completed_comedy_export_can_be_uploaded(service, tmp_path):
+    source = tmp_path / 'comedy.mp4'
+    source.write_bytes(b'video')
+    service.repository.get_by_id.return_value = {'status': 'COMEDY_READY',
+        'script_data_json': {'mode': 'dual_comedy'}, 'final_video_path': str(source)}
+    assert service._movie_file(126)[1] == source
+    service.repository.get_by_id.return_value['script_data_json'] = {}
+    with pytest.raises(ValueError, match='export complete'):
+        service._movie_file(126)
+
+
+@pytest.mark.parametrize('seconds,width,height,allowed', [
+    (180.0, 1080, 1920, False),
+    (178.9, 1080, 1920, True),
+    (178.9, 1920, 1080, False),
+])
+def test_fan_theory_short_needs_processing_duration_margin(service, monkeypatch, tmp_path, seconds, width, height, allowed):
+    cover = tmp_path / 'cover.jpg'
+    movie = {'script_data_json': {'mode': 'fan_theory_dialogue'},
+             'thumbnail_path': str(cover),
+             'thumbnail_data_json': {'video_end_card': {'path': str(cover)}}}
+    monkeypatch.setattr(service, '_movie_file', lambda _: (movie, tmp_path / 'video.mp4'))
+    monkeypatch.setattr(service, '_probe', lambda _: {
+        'duration_seconds': seconds, 'width': width, 'height': height, 'has_audio': True})
+    if allowed:
+        assert service.preflight(162)['ready'] is True
+    else:
+        with pytest.raises(ValueError, match='duration buffer'):
+            service.preflight(162)
+
+
+def test_upload_snapshots_project_evening_preference(service, monkeypatch, tmp_path):
+    source = tmp_path / 'final.mp4'
+    source.write_bytes(b'video')
+    monkeypatch.setattr(service, '_movie_file', lambda pid: (
+        {'script_data_json': {'publishing': {'schedule_slot': 'evening'}}}, source))
+    monkeypatch.setattr(service, 'preflight', lambda pid: {'ready': True})
+    monkeypatch.setattr(service, 'account', lambda: {'is_authenticated': True})
+    monkeypatch.setattr(service, '_launch', lambda pid: None)
+    result = service.start(136, {'title': 'Brahmastra 2 Fan Theory', 'description': 'Fan theory'})
+    assert result['schedule_slot'] == 'evening'
+    assert service._load(136)['schedule_slot'] == 'evening'
+    # Repeated requests reuse the saved upload and its reservation policy.
+    assert service.start(136, {'title': 'Changed'})['schedule_slot'] == 'evening'
+
+
+def test_job_save_retries_transient_windows_file_lock(service, monkeypatch):
+    import app.services.youtube_upload_service as module
+    from pathlib import Path
+    replace = Path.replace
+    attempts = []
+    def temporarily_locked(path, target):
+        attempts.append(target)
+        if len(attempts) == 1:
+            raise PermissionError('File briefly opened by polling process')
+        return replace(path, target)
+    monkeypatch.setattr(Path, 'replace', temporarily_locked)
+    monkeypatch.setattr(module.time, 'sleep', lambda delay: None)
+    service._save({'movie_id': 7, 'state': 'UPLOADING'})
+    assert len(attempts) == 2
+    assert service._load(7)['state'] == 'UPLOADING'
+
+
 def test_api_error_retains_reason_code():
     from googleapiclient.errors import HttpError
     import httplib2
@@ -143,7 +206,7 @@ def test_publish_and_schedule_require_explicit_review(service, monkeypatch):
     status = youtube.videos().update.call_args.kwargs['body']['status']
     assert status['privacyStatus'] == 'private'
     when = datetime.fromisoformat(status['publishAt'])
-    assert (when.hour, when.minute) == (13, 0)  # 18:30 IST
+    assert (when.hour, when.minute) in ((7, 0), (13, 0))  # 12:30 or 18:30 IST
     assert when > datetime.now(timezone.utc)
 
 
@@ -258,7 +321,7 @@ def test_actual_end_frame_is_used_and_thumbnail_failure_preserves_video_id(servi
 
 @pytest.mark.parametrize('payload', [
     {'title': ''}, {'title': 'x' * 101}, {'title': '<invalid>'},
-    {'title': 'Good', 'tags': ['x' * 501]},
+    {'title': 'Good', 'category_id': 'invalid'},
 ])
 def test_invalid_metadata_is_rejected(payload):
     with pytest.raises(ValueError):

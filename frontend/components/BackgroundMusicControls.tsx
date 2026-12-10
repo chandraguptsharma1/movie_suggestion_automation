@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from 'react';
-import { API_BASE_URL } from '@/lib/api';
+import { API_BASE_URL, withStudioKey } from '@/lib/api';
 import type { Project } from '@/lib/types';
 
 export type MusicSettings = { enabled: boolean; style: string; volume: number; ducking: boolean };
@@ -128,7 +128,7 @@ export function BackgroundMusicControls({ project, value, onChange, onProjectUpd
             key={value.style + (project.bgm_data_json?.custom_path || '')}
             controls
             preload="none"
-            src={`${API_BASE_URL}/projects/${project.id}/bgm/preview/${value.style}`}
+            src={withStudioKey(`${API_BASE_URL}/projects/${project.id}/bgm/preview/${value.style}`)}
             className="h-10 w-full"
           />
           <p className="text-[10px] text-slate-500">Track preview. Final video composition me selected volume aur auto ducking apply honge.</p>

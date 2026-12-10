@@ -33,6 +33,8 @@ export interface AudienceReview {
 }
 
 export interface ScriptData {
+  publishing?: { schedule_slot?: 'both' | 'evening' | 'fan_theory' };
+  mode?: string;
   hook: string;
   movie_spotlights: Array<{
     slot: number;
@@ -66,6 +68,9 @@ export interface Project {
   script_data_json?: ScriptData;
   voice_audio_path?: string;
   voice_data_json?: {
+    provider?: string;
+    requested_provider?: string;
+    fallback_used?: boolean;
     speaker: string;
     duration_seconds: number;
     chunks_count: number;
@@ -119,6 +124,8 @@ export interface SceneItem {
   source_label?: string;
   trailer_index?: number;
   selection_method?: string;
+  cinematic_zoom?: number;
+  cinematic_width?: number;
   quality_checked?: boolean;
 }
 

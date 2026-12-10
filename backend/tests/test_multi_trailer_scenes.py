@@ -5,6 +5,11 @@ from unittest.mock import Mock
 from app.services import gemini_scene_service as module
 from app.services.gemini_scene_service import GeminiSceneService
 
+@pytest.fixture(autouse=True)
+def mock_source_ocr(monkeypatch):
+    # These tests use placeholder video bytes and exercise selection bookkeeping.
+    monkeypatch.setattr('app.services.trailer_card_guard.trailer_card_guard.is_clean_clip',lambda *args: True)
+
 
 def project_with_sources(tmp_path, count=3):
     sources = []
@@ -92,6 +97,8 @@ def test_repeated_or_black_frames_are_removed(tmp_path, monkeypatch):
 
 
 def test_failed_video_upload_never_generates_imagined_text_only_scenes(tmp_path, monkeypatch):
+    from app.services.gemini_key_service import GeminiKeyService
+    monkeypatch.setattr(module, 'gemini_keys', GeminiKeyService(lambda: {'keys': ['test']}))
     path = tmp_path / 'clip.mp4'
     path.write_bytes(b'video')
     client = Mock()
@@ -104,3 +111,22 @@ def test_failed_video_upload_never_generates_imagined_text_only_scenes(tmp_path,
         service._call_gemini_json('Analyze video', str(path))
     client.models.generate_content.assert_not_called()
     client.files.delete.assert_called_once_with(name='temporary')
+
+
+def test_openrouter_vision_selects_scenes_without_gemini(tmp_path, monkeypatch):
+    import subprocess, shutil
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        pytest.skip('FFmpeg unavailable')
+    clip = tmp_path / 'trailer.mp4'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=10:d=15', '-c:v', 'libx264', str(clip)], check=True, timeout=30)
+    monkeypatch.setattr(module.openrouter_service.keys, 'configured', lambda: True)
+    monkeypatch.setattr(module.openrouter_service, 'json', lambda prompt, images: {
+        'scenes': [{'frame_id': 2, 'scene_type': 'hook', 'visual_energy': 'high', 'reason': 'Action shot'},
+                   {'frame_id': 18, 'scene_type': 'action_peak', 'visual_energy': 'high', 'reason': 'Peak shot'}]
+    })
+    service = GeminiSceneService()
+    monkeypatch.setattr(service, '_call_gemini_json', lambda *a, **k: (_ for _ in ()).throw(AssertionError('Gemini should not be called')))
+    scenes = service.select_scenes_for_movie('Runner', str(clip), 10, 1)
+    assert len(scenes) == 2
+    assert all(s['selection_method'] == 'openrouter_vision' for s in scenes)

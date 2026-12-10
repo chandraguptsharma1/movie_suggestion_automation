@@ -1,6 +1,8 @@
 # Environment variables
 .env
 .youtube_private/
+.instagram_private/
+*.instagram.lock
 .env*.local
 *.env
 
@@ -27,20 +29,27 @@ yarn-debug.log*
 yarn-error.log*
 
 # Storage & Heavy Media Files
-backend/storage/*.db
+backend/storage/*
+!backend/storage/source_videos/
+!backend/storage/final_videos/
+!backend/storage/audio/
+!backend/storage/thumbnails/
+!backend/storage/bgm/
+!backend/storage/cinematic/
 backend/storage/source_videos/*
 backend/storage/final_videos/*
 backend/storage/audio/*
 backend/storage/thumbnails/*
 backend/storage/bgm/*
 backend/storage/cinematic/*
-backend/storage/tmdb_cache/
 !backend/storage/source_videos/.gitkeep
 !backend/storage/final_videos/.gitkeep
 !backend/storage/audio/.gitkeep
 !backend/storage/thumbnails/.gitkeep
 !backend/storage/bgm/.gitkeep
 !backend/storage/cinematic/.gitkeep
+*.lock
+*.log
 
 # OS / Editor files
 .DS_Store

@@ -14,33 +14,33 @@ const SPEAKERS = [
   {
     id: "vipul_hi_social",
     label: "Vipul",
-    badge: "High Energy Creator",
-    desc: "Top recommendation for fast-paced viral YouTube Shorts and hook retention.",
+    badge: "Energetic Reviewer",
+    desc: "Lively movie-review delivery with a punchy hook and expressive recommendations.",
     tagColor: "text-rose-400 bg-rose-500/10 border-rose-500/20",
   },
   {
-    id: "aditya_hi_conversational",
+    id: "aditya",
     label: "Aditya",
     badge: "Conversational Storyteller",
     desc: "Smooth, friendly Indian delivery with natural excitement.",
     tagColor: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   },
   {
-    id: "sunny_hi_reels",
+    id: "sunny",
     label: "Sunny",
     badge: "Punchy Reels",
     desc: "Fast, punchy, and modern delivery crafted for Instagram Reels & TikTok.",
     tagColor: "text-blue-400 bg-blue-500/10 border-blue-500/20",
   },
   {
-    id: "shubh_hi_stories_dramatic",
-    label: "Shubh",
+    id: "kabir",
+    label: "Kabir",
     badge: "Dramatic Suspense",
     desc: "Deep, intense tone tailored for psychological thrillers and horror films.",
     tagColor: "text-purple-400 bg-purple-500/10 border-purple-500/20",
   },
   {
-    id: "simran_hi_conversation",
+    id: "simran",
     label: "Simran",
     badge: "Expressive Female",
     desc: "Crystal-clear, vibrant delivery with engaging emotional shifts.",
@@ -50,7 +50,7 @@ const SPEAKERS = [
 
 export function VoiceStudio({ project, onProjectUpdated }: VoiceStudioProps) {
   const [selectedSpeaker, setSelectedSpeaker] = useState("vipul_hi_social");
-  const [pace, setPace] = useState(1.05);
+  const [pace, setPace] = useState(1.02);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [audioKey, setAudioKey] = useState(0);
@@ -86,10 +86,10 @@ export function VoiceStudio({ project, onProjectUpdated }: VoiceStudioProps) {
           </div>
           <div>
             <h2 className="text-lg font-black text-white tracking-tight flex items-center gap-2">
-              Sarvam AI Neural Hindi Voice Studio
+              Hindi Voice Studio
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Bulbul model with native Hindi Devanagari neural pronunciation
+              Cartesia voice with automatic Sarvam fallback
             </p>
           </div>
         </div>
@@ -122,7 +122,7 @@ export function VoiceStudio({ project, onProjectUpdated }: VoiceStudioProps) {
       {/* Speaker Selector Cards */}
       <div>
         <label className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-          Choose Hindi Neural Voice
+          Choose Sarvam Fallback Voice
         </label>
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {SPEAKERS.map((s) => {
@@ -176,14 +176,14 @@ export function VoiceStudio({ project, onProjectUpdated }: VoiceStudioProps) {
           type="range"
           min="0.90"
           max="1.25"
-          step="0.05"
+          step="0.01"
           value={pace}
           onChange={(e) => setPace(parseFloat(e.target.value))}
           className="mt-3 w-full accent-rose-500 cursor-pointer"
         />
         <div className="flex justify-between text-[11px] text-slate-500 mt-1 font-medium">
           <span>0.90x (Relaxed Story)</span>
-          <span className="text-amber-400 font-bold">1.05x (Optimal Viral Shorts Pace)</span>
+          <span className="text-amber-400 font-bold">1.02x (Natural Review)</span>
           <span>1.25x (Fast Reels)</span>
         </div>
       </div>
@@ -198,7 +198,7 @@ export function VoiceStudio({ project, onProjectUpdated }: VoiceStudioProps) {
               </div>
               <div>
                 <span className="text-xs font-extrabold text-white">Generated Hindi Neural Audio</span>
-                <p className="text-[10px] text-slate-400">Speaker: {project.voice_data_json?.speaker}</p>
+                <p className="text-[10px] text-slate-400">Provider: {project.voice_data_json?.provider} ? Speaker: {project.voice_data_json?.speaker}</p>
               </div>
             </div>
 

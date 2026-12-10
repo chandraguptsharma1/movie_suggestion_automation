@@ -4,6 +4,7 @@ import logging
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from PIL import Image
 from app.config import BACKEND_ROOT, settings
 from app.database import project_repo
 from app.services.youtube_oauth_service import youtube_oauth_service
-from app.services.youtube_schedule_service import channel_schedule, parse_time
+from app.services.youtube_schedule_service import channel_schedule, parse_time, slot_times
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,16 @@ class YouTubeUploadService:
             path = self._directory(job['movie_id']) / 'job.json'
             temp = path.with_suffix('.tmp')
             temp.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding='utf-8')
-            temp.replace(path)
+            # Windows can briefly deny replacement while another process reads
+            # the job (Studio polling, archive worker or antivirus).
+            for attempt in range(7):
+                try:
+                    temp.replace(path)
+                    break
+                except PermissionError:
+                    if attempt == 6:
+                        raise
+                    time.sleep(.05 * (attempt + 1))
 
     def _public(self, job):
         if not job:
@@ -108,7 +118,9 @@ class YouTubeUploadService:
         movie = self.repository.get_by_id(int(movie_id))
         if not movie:
             raise ValueError('Movie/project nahi mila.')
-        if movie.get('status') != 'COMPLETED':
+        comedy_ready = (movie.get('status') == 'COMEDY_READY'
+                        and record(movie.get('script_data_json')).get('mode') == 'dual_comedy')
+        if movie.get('status') != 'COMPLETED' and not comedy_ready:
             raise ValueError('Pehle Shorts export complete karein.')
         raw = movie.get('final_video_path')
         if not raw:
@@ -136,6 +148,10 @@ class YouTubeUploadService:
     def preflight(self, movie_id):
         movie, path = self._movie_file(movie_id)
         media = self._probe(path)
+        mode = str(record(movie.get('script_data_json')).get('mode', ''))
+        if mode.startswith('fan_theory') and (
+                media['width'] > media['height'] or media['duration_seconds'] > 179):
+            raise ValueError('Fan-theory Shorts export square/vertical aur 179 seconds se chhota rakhein. Exactly 180 seconds ko YouTube processing 3:01 report kar sakti hai; duration buffer ke saath dobara export karein.')
         warnings = [
             'Movie/trailer footage aur music par Content ID claim aa sakta hai. Local file check copyright clearance nahi hai.',
             'YouTube Studio mein Checks/Copyright review zaroori hai. Claims baad mein bhi aa sakte hain.',
@@ -160,14 +176,11 @@ class YouTubeUploadService:
             raise ValueError('Title 1–100 characters ka ho; < aur > allowed nahi hain.')
         if len(description.encode('utf-8')) > 5000 or any(c in description for c in '<>'):
             raise ValueError('Description 5000 UTF-8 bytes ke andar ho; < aur > allowed nahi hain.')
-        tags = list(dict.fromkeys(str(t).strip() for t in payload.get('tags', []) if str(t).strip()))
-        cost = sum(len(t) + (2 if ' ' in t else 0) for t in tags) + max(0, len(tags) - 1)
-        if cost > 500 or any('<' in t or '>' in t for t in tags):
-            raise ValueError('Tags ka total YouTube limit 500 characters se zyada hai ya invalid tag hai.')
         category = str(payload.get('category_id') or '1')
         if not category.isdigit():
             raise ValueError('Valid YouTube category choose karein.')
-        return {'snippet': {'title': title, 'description': description, 'tags': tags, 'categoryId': category},
+        return {'snippet': {'title': title, 'description': description, 'tags': [], 'categoryId': category,
+                            'defaultLanguage': 'hi', 'defaultAudioLanguage': 'hi'},
                 'status': {'privacyStatus': 'private', 'selfDeclaredMadeForKids': bool(payload.get('made_for_kids', False))}}
 
     def start(self, movie_id, payload):
@@ -176,6 +189,10 @@ class YouTubeUploadService:
             if previous:
                 return self._public(previous)
             project, path = self._movie_file(movie_id)
+            script = record(project.get('script_data_json'))
+            default_slot = 'fan_theory' if str(script.get('mode', '')).startswith('fan_theory') else 'both'
+            preference = record(script.get('publishing')).get('schedule_slot', default_slot)
+            slot_times(preference)
             payload = dict(payload)
             music = project.get('bgm_data_json') or {}
             credit = music.get('attribution') if music.get('enabled') else ''
@@ -187,8 +204,11 @@ class YouTubeUploadService:
             if not account['is_authenticated']:
                 raise ValueError(account.get('error') or 'YouTube account dobara connect karein.')
             job = {'movie_id': movie_id, 'state': 'PREPARING', 'progress': 0, 'created_at': now(),
+                   'archive_movie_details': project.get('movies_json') or [],
+                   'archive_review_details': project.get('script_data_json') or {},
                    'title': body['snippet']['title'], 'request_body': body, 'snapshot': str(path), 'source_path': str(path),
-                   'thumbnail_state': 'pending', 'upload_started': False, 'error': None}
+                   'thumbnail_state': 'pending', 'upload_started': False, 'error': None,
+                   'schedule_slot': preference}
             self._save(job)
             self._launch(movie_id)
             return self._public(job)
@@ -244,7 +264,7 @@ class YouTubeUploadService:
                 channels = youtube.channels().list(part='id', mine=True).execute().get('items', [])
                 if not any(c['id'] == job['channel_id'] for c in channels):
                     raise ValueError('Resume ke liye original YouTube channel connect karein.')
-            media = MediaFileUpload(job['snapshot'], mimetype='video/mp4', chunksize=8 * 1024 * 1024, resumable=True)
+            media = MediaFileUpload(job['snapshot'], mimetype='video/mp4', chunksize=2 * 1024 * 1024, resumable=True)
             request = youtube.videos().insert(part='snippet,status', body=job['request_body'], media_body=media, notifySubscribers=False)
             if job.get('session_uri'):
                 request.resumable_uri = job['session_uri']
@@ -262,6 +282,7 @@ class YouTubeUploadService:
                     job['progress'] = int(progress.progress() * 100)
                     self._save(job)
             job['video_id'] = response['id']
+            job['uploaded_at'] = now()
             job['state'] = 'PRIVATE_REVIEW'
             job['progress'] = 100
             job['error'] = None
@@ -403,7 +424,7 @@ class YouTubeUploadService:
             if job['state'] == 'PUBLISHED':
                 raise ValueError('Video already public hai; existing public video ko reschedule nahi kiya jayega.')
             if publish_at is not None:
-                raise ValueError('Manual schedule disabled hai. Next available date par 6:30 PM IST automatically choose hoga.')
+                raise ValueError('Manual schedule disabled hai. Next available slot par 12:30 PM / 6:30 PM IST automatically choose hoga.')
             plan = channel_schedule(youtube, job, self.root)
             if job['state'] == 'SCHEDULED' and job.get('publish_at') and parse_time(job['publish_at']) == parse_time(plan['publish_at']):
                 return self._public(job)

@@ -23,14 +23,20 @@ interface VideoComposerProps {
 }
 
 export function VideoComposer({ project, onProjectUpdated }: VideoComposerProps) {
+  const isVisualEdition = project.script_data_json?.mode === 'fan_theory_visual';
+  const visualTrailer = project.scenes_json?.find(scene => scene.selection_method === 'openrouter_sampled_frames');
   const [isComposing, setIsComposing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [videoKey, setVideoKey] = useState(0);
 
   // Layout & Crop Controls
   const [cropBlackBars, setCropBlackBars] = useState<boolean>(true);
-  const [foregroundZoom, setForegroundZoom] = useState<number>(1.70);
-  const [foregroundWidth, setForegroundWidth] = useState<number>(1220);
+  const [foregroundZoom, setForegroundZoom] = useState<number>(isVisualEdition ? visualTrailer?.cinematic_zoom ?? 2.0 : 1.70);
+  const [foregroundWidth, setForegroundWidth] = useState<number>(isVisualEdition ? visualTrailer?.cinematic_width ?? 1600 : 1220);
+  useEffect(() => {
+    setForegroundZoom(isVisualEdition ? visualTrailer?.cinematic_zoom ?? 2.0 : 1.70);
+    setForegroundWidth(isVisualEdition ? visualTrailer?.cinematic_width ?? 1600 : 1220);
+  }, [project.id]);
   const [compositionResult, setCompositionResult] = useState<any>(null);
   const [music, setMusic] = useState(() => savedMusic(project));
   useEffect(() => { setMusic(savedMusic(project)); }, [project.id]);
@@ -46,7 +52,7 @@ export function VideoComposer({ project, onProjectUpdated }: VideoComposerProps)
 
   const handleCompose = async () => {
     if (!hasVoice) {
-      setError("Please generate voiceover first in the Sarvam Voice tab.");
+      setError("Please generate voiceover first in the Voice tab.");
       return;
     }
     if (!hasClips) {
@@ -176,7 +182,7 @@ export function VideoComposer({ project, onProjectUpdated }: VideoComposerProps)
           {hasVoice ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <AlertCircle className="h-5 w-5 shrink-0" />}
           <div>
             <div className="text-xs font-extrabold text-white">
-              {hasVoice ? "Sarvam Voiceover Ready" : "Voiceover Missing"}
+              {hasVoice ? "Voiceover Ready" : "Voiceover Missing"}
             </div>
             <div className="text-[11px] opacity-80 mt-0.5">
               {hasVoice
@@ -261,6 +267,10 @@ export function VideoComposer({ project, onProjectUpdated }: VideoComposerProps)
               <span>Base Width Presets</span>
             </label>
             <div className="grid grid-cols-2 gap-2">
+              {isVisualEdition && <button type="button" onClick={() => setForegroundWidth(1600)}
+                className={`col-span-2 rounded-xl border px-2.5 py-2 text-xs font-bold ${foregroundWidth === 1600 ? 'border-cyan-500/40 bg-cyan-500/20 text-cyan-300' : 'border-white/10 bg-slate-950 text-slate-400'}`}>
+                1600px (Large visual edition)
+              </button>}
               <button
                 type="button"
                 onClick={() => setForegroundWidth(1220)}
@@ -285,7 +295,7 @@ export function VideoComposer({ project, onProjectUpdated }: VideoComposerProps)
               </button>
             </div>
             <p className="text-[10px] text-slate-500 leading-tight">
-              1220px gives maximum cinematic punch when black bars are cropped.
+              {isVisualEdition ? '1600px with 2.0x zoom makes trailer shots larger. Artwork keeps its full portrait frame.' : '1220px gives a cinematic foreground when black bars are cropped.'}
             </p>
           </div>
         </div>

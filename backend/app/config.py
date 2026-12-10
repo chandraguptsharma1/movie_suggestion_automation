@@ -1,11 +1,66 @@
 import os
+import re
 from pathlib import Path
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = BACKEND_ROOT / ".env"
 
 load_dotenv(dotenv_path=ENV_PATH)
+
+
+def parse_gemini_keys(values, prefix='GEMINI'):
+    """Accept a single key, comma/newline lists, and numbered key entries."""
+    names = [prefix + '_API_KEYS', prefix + '_API_KEY']
+    names += sorted((name for name in values if re.fullmatch(re.escape(prefix) + r'_API_KEY_?\d+', name)),
+                    key=lambda name: int(re.search(r'\d+$', name).group()))
+    keys = []
+    for name in names:
+        for raw in re.split(r'[,;\s]+', values.get(name) or ''):
+            key = raw.strip().strip('\"\'')
+            if key and key not in keys:
+                keys.append(key)
+    return keys
+
+
+def provider_api_keys(provider):
+    prefix = provider.upper()
+    if prefix not in ('TAVILY', 'GROQ', 'PERPLEXITY', 'OPENROUTER'):
+        raise ValueError('Unsupported API provider.')
+    values = dotenv_values(ENV_PATH) if ENV_PATH.is_file() else {}
+    names = [name for name in values if re.fullmatch(re.escape(prefix) + r'_API_KEYS?|'+re.escape(prefix)+r'_API_KEY_?\d+', name)]
+    if prefix == 'OPENROUTER':
+        alias = values.get('OpenRouter') or values.get('OPENROUTER')
+        if alias:
+            values = {**values, 'OPENROUTER_API_KEY': values.get('OPENROUTER_API_KEY') or alias}
+            names.append('OPENROUTER_API_KEY')
+    return parse_gemini_keys(values if names else os.environ, prefix)
+
+
+def gemini_configuration():
+    """Read keys afresh so editing .env does not require a backend restart."""
+    values = dotenv_values(ENV_PATH) if ENV_PATH.is_file() else {}
+    names = [name for name in values if re.fullmatch(r'GEMINI_API_KEYS?|GEMINI_API_KEY_?\d+', name)]
+    source = values if names else os.environ
+    return {'keys': parse_gemini_keys(source),
+            'model': (values.get('GEMINI_MODEL') or os.getenv('GEMINI_MODEL') or 'gemini-3.5-flash-lite').strip()}
+
+
+def voice_configuration():
+    values = dotenv_values(ENV_PATH) if ENV_PATH.is_file() else {}
+    def get(key, default=''):
+        return (values.get(key, os.getenv(key, default)) or '').strip()
+    return {
+        'tts_provider': get('TTS_PROVIDER', 'cartesia').lower(),
+        'tts_fallback_provider': get('TTS_FALLBACK_PROVIDER', 'sarvam').lower(),
+        'cartesia_api_key': get('CARTESIA_API_KEY') or get('cartesiakey'),
+        'cartesia_voice_id': get('CARTESIA_VOICE_ID'),
+        'cartesia_model': get('CARTESIA_MODEL', 'sonic-3.6'),
+        'cartesia_version': get('CARTESIA_VERSION', '2026-08-14'),
+        'sarvam_api_key': get('SARVAM_API_KEY') or get('sarvam_ai_key'),
+        'sarvam_model': get('SARVAM_MODEL', 'bulbul:v4-flash'),
+        'sarvam_speaker': get('SARVAM_SPEAKER', 'vipul_hi_social'),
+    }
 
 
 class Settings:
@@ -16,6 +71,19 @@ class Settings:
         self.debug = os.getenv("DEBUG", "true").lower() in ("true", "1", "yes")
         self.host = os.getenv("HOST", "0.0.0.0").strip()
         self.port = int(os.getenv("PORT", "8000"))
+        self.studio_access_key = os.getenv("STUDIO_ACCESS_KEY", "").strip()
+        raw_allowed = os.getenv("ALLOWED_ORIGINS", "") or os.getenv("CORS_ORIGINS", "")
+        self.allowed_origins = [
+            o.strip().rstrip("/")
+            for o in raw_allowed.split(",")
+            if o.strip() and o.strip() != "*"
+        ]
+
+        # Hugging Face Dataset persistence (optional)
+        self.hf_persistence_repo = os.getenv("HF_PERSISTENCE_REPO", "").strip()
+        self.hf_token = (os.getenv("HF_TOKEN", "") or os.getenv("HUGGINGFACE_HUB_TOKEN", "")).strip()
+        self.hf_sync_interval = max(30, int(os.getenv("HF_SYNC_INTERVAL", "120")))
+        self.youtube_client_secret_json = os.getenv("YOUTUBE_CLIENT_SECRET_JSON", "").strip()
 
         # TMDB API
         self.tmdb_bearer_token = os.getenv("TMDB_BEARER_TOKEN", "").strip()
@@ -23,21 +91,28 @@ class Settings:
         self.tmdb_region = os.getenv("TMDB_REGION", "IN").strip()
 
         # Gemini AI
-        self.gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip()
+        self.gemini_api_keys = gemini_configuration()['keys']
+        self.gemini_api_key = next(iter(self.gemini_api_keys), '')
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
-        # Sarvam AI TTS
-        self.sarvam_api_key = (
-            os.getenv("SARVAM_API_KEY", "").strip()
-            or os.getenv("sarvam_ai_key", "").strip()
-        )
-        self.sarvam_model = os.getenv("SARVAM_MODEL", "bulbul:v4-flash").strip()
-        self.sarvam_speaker = os.getenv("SARVAM_SPEAKER", "vipul_hi_social").strip()
+        # Read local voice settings afresh, including in Uvicorn reload children.
+        for name, value in voice_configuration().items():
+            setattr(self, name, value)
 
         # Database
         self.database_url = os.getenv("DATABASE_URL", "").strip()
+        self.cloudinary_cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+        self.cloudinary_api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
+        self.cloudinary_api_secret = os.getenv("CLOUDINARY_API_SECRET", "").strip()
+        self.cloudinary_video_folder = os.getenv("CLOUDINARY_VIDEO_FOLDER", "movie-suggestion/reviews").strip()
         self.youtube_private_dir = Path(os.getenv("YOUTUBE_PRIVATE_DIR", str(BACKEND_ROOT / ".youtube_private")))
         self.youtube_redirect_uri = os.getenv("YOUTUBE_OAUTH_REDIRECT_URI", "").strip()
+        self.instagram_app_id = os.getenv("INSTAGRAM_APP_ID", "").strip()
+        self.instagram_app_secret = os.getenv("INSTAGRAM_APP_SECRET", "").strip()
+        self.instagram_redirect_uri = os.getenv("INSTAGRAM_REDIRECT_URI", "").strip()
+        self.instagram_api_version = os.getenv("INSTAGRAM_API_VERSION", "v25.0").strip()
+        self.instagram_username = os.getenv("INSTAGRAM_USERNAME", "reelybee11").strip().lstrip('@')
+        self.instagram_private_dir = BACKEND_ROOT / '.instagram_private'
 
         # Media & Directories
         self.storage_dir = os.getenv("STORAGE_DIR", "storage").strip()

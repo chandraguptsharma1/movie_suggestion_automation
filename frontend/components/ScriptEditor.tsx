@@ -82,7 +82,7 @@ export function ScriptEditor({ project, onProjectUpdated }: ScriptEditorProps) {
               Viral Hindi Script Studio
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Native Devanagari Hindi for flawless Sarvam AI neural speech synthesis
+              Native Devanagari Hindi for natural Hindi voice synthesis
             </p>
           </div>
         </div>

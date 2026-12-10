@@ -1,3 +1,5 @@
+from array import array
+import sys
 import base64
 import hashlib
 import io
@@ -13,6 +15,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 from app.config import settings
+from app.services.review_delivery import REVIEW_PACE, REVIEW_PROFILE
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +80,11 @@ class SarvamTTSService:
         """Removes director tags, normalizes common cinematic loanwords to Devanagari, and cleans whitespace."""
         cleaned = self.emotion_tag_pattern.sub("", text or "")
         cleaned = re.sub(r"\[.*?\]", "", cleaned)
-        for pattern, replacement in self.COMMON_PHONETIC_REPLACEMENTS.items():
-            cleaned = re.sub(pattern, replacement, cleaned, flags=re.IGNORECASE)
+        if self.model != 'bulbul:v4-flash':
+            for pattern, replacement in self.COMMON_PHONETIC_REPLACEMENTS.items():
+                cleaned = re.sub(pattern, replacement, cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"[*#`]+", "", cleaned)
+        cleaned = re.sub(r"\.{3,}", "…", cleaned)
         cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
         cleaned = re.sub(r" *\n *", "\n", cleaned)
         return cleaned.strip()
@@ -130,13 +136,25 @@ class SarvamTTSService:
         text: str,
         output_path: str,
         speaker: Optional[str] = None,
-        pace: float = 1.05,
+        pace: float = REVIEW_PACE,
+        temperature: float = 0.86,
     ) -> dict:
         if not self.api_key:
             raise ValueError("SARVAM_API_KEY is not configured.")
 
-        selected_speaker = self.SPEAKER_ALIASES.get((speaker or self.speaker).strip().lower(), self.speaker)
-        chunks = self.chunk_text(text, max_chars=400)
+        requested_speaker = (speaker or self.speaker).strip().lower()
+        if self.model == "bulbul:v3":
+            # Older saved jobs contain v4 persona IDs. Preserve their base voice when available.
+            selected_speaker = requested_speaker.split("_")[0]
+            if selected_speaker == "vipul":
+                selected_speaker = "shubh"
+        else:
+            selected_speaker = self.SPEAKER_ALIASES.get(requested_speaker, requested_speaker)
+        if not 0.5 <= pace <= 2.0:
+            raise ValueError("Voice pace must be between 0.5 and 2.0.")
+        if not 0.01 <= temperature <= 1.0:
+            raise ValueError("Voice expressiveness must be between 0.01 and 1.0.")
+        chunks = self.chunk_text(text, max_chars=2500 if self.model in ('bulbul:v3', 'bulbul:v4-flash') else 1500)
         if not chunks:
             raise ValueError("No valid voice text found for TTS generation.")
 
@@ -160,16 +178,17 @@ class SarvamTTSService:
                 "Content-Type": "application/json",
             }
             payload = {
-                "inputs": [chunk],
-                "target_language_code": "hi-IN",
+                "text": chunk,
+                "language_code": "hi-IN",
                 "speaker": selected_speaker,
-                "pitch": 0,
                 "pace": pace,
-                "loudness": 1.5,
-                "speech_sample_rate": 22050,
-                "enable_preprocessing": True,
+                "speech_sample_rate": 24000,
+                "output_audio_codec": "wav",
                 "model": self.model,
             }
+
+            if self.model == "bulbul:v3":
+                payload["temperature"] = temperature
 
             chunk_success = False
             last_err = None
@@ -183,7 +202,7 @@ class SarvamTTSService:
                         audios = data.get("audios") or []
                         if audios:
                             wav_bytes = base64.b64decode(audios[0])
-                            audio_segments.append(wav_bytes)
+                            audio_segments.append(self._trim_speech_silence(wav_bytes))
                             chunk_success = True
                             break
                         last_err = "No audio data returned by Sarvam"
@@ -216,10 +235,40 @@ class SarvamTTSService:
             "speaker": selected_speaker,
             "model": self.model,
             "pace": pace,
+            "temperature": temperature if self.model == "bulbul:v3" else None,
+            "speech_sample_rate": 24000,
+            "delivery_profile": REVIEW_PROFILE,
             "audio_path": str(final_saved_path).replace("\\", "/"),
             "duration_seconds": round(duration_sec, 2),
             "chunks_count": len(chunks),
         }
+
+    def _trim_speech_silence(self, content: bytes) -> bytes:
+        """Match Stories Studio padding while preserving breaths and internal pauses."""
+        with wave.open(io.BytesIO(content), "rb") as source:
+            params = source.getparams()
+            if params.sampwidth != 2:
+                raise ValueError("Expected PCM16 speech")
+            samples = array("h", source.readframes(source.getnframes()))
+        if sys.byteorder != "little":
+            samples.byteswap()
+        if not samples:
+            raise ValueError("Empty speech clip")
+        threshold = max(64, min(300, max(abs(sample) for sample in samples) * 0.01))
+        first = next((i for i, sample in enumerate(samples) if abs(sample) > threshold), None)
+        if first is None:
+            raise ValueError("Speech provider returned a silent clip")
+        last = next(i for i in range(len(samples) - 1, -1, -1) if abs(samples[i]) > threshold)
+        start = max(0, first // params.nchannels - round(params.framerate * 0.08))
+        end = min(len(samples) // params.nchannels, last // params.nchannels + 1 + round(params.framerate * 0.14))
+        trimmed = samples[start * params.nchannels:end * params.nchannels]
+        if sys.byteorder != "little":
+            trimmed.byteswap()
+        output = io.BytesIO()
+        with wave.open(output, "wb") as destination:
+            destination.setparams(params)
+            destination.writeframes(trimmed.tobytes())
+        return output.getvalue()
 
     def _concat_wav_bytes(self, segments: List[bytes]) -> bytes:
         if len(segments) == 1:

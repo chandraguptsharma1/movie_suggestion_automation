@@ -7,22 +7,27 @@ import { DownloadThumbnailButton } from './DownloadThumbnailButton';
 import {
   getUploadJob, getUploadAccount, getPublishingAutomation, enablePublishingAutomation,
   connectYouTube, type UploadJob, type UploadAccount, type PublishingAutomation, type YouTubeMetadata,
+  type MediaArchive,
 } from '@/lib/youtubeUploadApi';
 
-export function YouTubeUploadPanel({ movieId, metadata, ready = true, onPublishedChange }: {
-  movieId: string | number; metadata: YouTubeMetadata; ready?: boolean; onPublishedChange?: (done: boolean) => void;
+export function YouTubeUploadPanel({ movieId, metadata, ready = true, scheduleSlot = 'both', onPublishedChange }: {
+  movieId: string | number; metadata: YouTubeMetadata; ready?: boolean; scheduleSlot?: 'both' | 'evening' | 'fan_theory'; onPublishedChange?: (done: boolean) => void;
 }) {
   const [job, setJob] = useState<UploadJob | null>(null);
   const [account, setAccount] = useState<UploadAccount | null>(null);
+  const [archive, setArchive] = useState<MediaArchive | null>(null);
+  const [archiveConfigured, setArchiveConfigured] = useState<boolean | undefined>();
   const [automation, setAutomation] = useState<PublishingAutomation | null>(null);
   const [error, setError] = useState('');
   const [connecting, setConnecting] = useState(false);
   const metadataRef = useRef(metadata);
   metadataRef.current = metadata;
   const callbackOrigin = useRef('');
+  const connectionPopup = useRef<Window | null>(null);
 
   async function connect() {
     const popup = window.open('', 'youtube-account-connect', 'width=600,height=760');
+    connectionPopup.current = popup;
     try {
       const result = await connectYouTube(movieId);
       callbackOrigin.current = new URL(result.redirect_uri).origin;
@@ -34,7 +39,7 @@ export function YouTubeUploadPanel({ movieId, metadata, ready = true, onPublishe
 
   useEffect(() => {
     let active = true, pending = false;
-    setJob(null); setAutomation(null); setAccount(null); setError('');
+    setJob(null); setAutomation(null); setAccount(null); setArchive(null); setArchiveConfigured(undefined); setError('');
     async function refresh() {
       if (pending) return;
       pending = true;
@@ -42,7 +47,8 @@ export function YouTubeUploadPanel({ movieId, metadata, ready = true, onPublishe
         const [upload, auto, auth] = await Promise.all([getUploadJob(movieId), getPublishingAutomation(movieId), getUploadAccount()]);
         if (!active) return;
         setJob(upload.job); setAutomation(auto.automation); setAccount(auth);
-        if (auth.is_authenticated) setConnecting(false);
+        setArchive(upload.archive || null); setArchiveConfigured(upload.archive_configured);
+        if (auth.is_authenticated || !connectionPopup.current || connectionPopup.current.closed) setConnecting(false);
         if (ready && !auto.automation) {
           const current = metadataRef.current;
           const hashtags = current.hashtags.filter(tag => !current.description.includes(tag)).join(' ');
@@ -71,7 +77,7 @@ export function YouTubeUploadPanel({ movieId, metadata, ready = true, onPublishe
   return <section className="space-y-4 rounded-xl border border-teal-400/20 bg-slate-900 p-4">
     <div>
       <h4 className="font-bold text-white">Automatic YouTube publishing</h4>
-      <p className="mt-1 text-sm text-slate-400">Private upload → automatic recheck → Studio copyright &amp; thumbnail verification → next available 6:30 PM IST.</p>
+      <p className="mt-1 text-sm text-slate-400">Private upload → automatic recheck → Studio copyright &amp; thumbnail verification → next available {scheduleSlot === 'fan_theory' ? '8:30 PM IST fan theory slot, one video each day' : scheduleSlot === 'evening' ? '6:30 PM IST evening slot, one video each day' : '12:30 PM / 6:30 PM IST slot'}.</p>
     </div>
     {account?.is_authenticated && <p className="text-sm text-slate-300">Connected channel: <strong>{account.channel_title}</strong> · Entertainment · Not made for kids</p>}
     {account && !account.is_authenticated && <div className="space-y-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-200">
@@ -91,6 +97,17 @@ export function YouTubeUploadPanel({ movieId, metadata, ready = true, onPublishe
       <a href={job.studio_url} target="_blank" rel="noreferrer" className={button}><ExternalLink className="h-4 w-4" />Open Studio</a>
       <a href={job.youtube_url} target="_blank" rel="noreferrer" className={button}>View video</a>
       <DownloadThumbnailButton url={`${API_BASE_URL}${job.thumbnail_url}`} filename={`uploaded-thumbnail-${movieId}.jpg`} />
+    </div>}
+    {job?.video_id && <div className="space-y-2 rounded-lg border border-white/10 p-3 text-sm text-slate-300">
+      <p className="font-semibold text-white">Video backup &amp; resource cleanup</p>
+      <p>{archive?.state === 'CLEANED' ? 'Cloudinary backup verified · downloaded resources cleaned.' :
+        archive?.state === 'BACKED_UP' ? 'Cloudinary video and movie details saved. Cleanup after 2 days.' :
+        archiveConfigured === false ? 'Cloudinary setup pending. Local files are retained.' :
+        archive?.state.replaceAll('_', ' ') || 'Backup starts 10 minutes after upload.'}</p>
+      {archive && !archive.cleaned_at && <p className="text-xs">Cleanup eligible: {new Date((archive.uploaded_at + 172800) * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST, after backup verification.</p>}
+      <p className="text-xs text-slate-400">Final video, thumbnail and movie details stay available. Shared files are retained.</p>
+      {archive?.error && <p className="text-amber-200">{archive.error}</p>}
+      {archive?.record && <a className="inline-flex underline" href={`${API_BASE_URL}/youtube-upload/${movieId}/archive-video`}>Download Cloudinary backup</a>}
     </div>}
     <p className="text-xs text-slate-400">Backend aur Studio monitor chalu rakhein. Pending checks, claims, blocks ya unverified thumbnail par video schedule nahi hogi. Baad mein aane wale claims bhi monitor honge.</p>
     {connecting && <p className="flex items-center gap-2 text-sm text-amber-200"><LoaderCircle className="h-4 w-4 animate-spin" />Channel connection pending…</p>}

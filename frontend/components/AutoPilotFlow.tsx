@@ -56,7 +56,7 @@ export function AutoPilotFlow({ progress = 0, message = '', state = 'QUEUED', sh
     </ol>
     {showPublishing && <div className="mt-3 border-t border-white/[.06] pt-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-slate-400">{[
-        {label:'Private upload',icon:Upload}, {label:'Copyright & cover check',icon:ShieldCheck}, {label:'6:30 PM IST schedule',icon:CalendarClock},
+        {label:'Private upload',icon:Upload}, {label:'Copyright & cover check',icon:ShieldCheck}, {label:'12:30 / 18:30 IST schedule',icon:CalendarClock},
       ].map((step,index) => <Fragment key={step.label}>{index > 0 && <ArrowRight aria-hidden="true" className="h-3 w-3 text-slate-600" />}<span className="flex items-center gap-1.5"><step.icon className="h-3 w-3" />{step.label}</span></Fragment>)}</div>
       <p className="mt-1.5 text-[9px] text-slate-500">Publishing continues separately. Scheduling waits for verified Studio checks and the correct cover.</p>
     </div>}

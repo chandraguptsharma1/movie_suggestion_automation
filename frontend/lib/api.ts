@@ -6,6 +6,37 @@ export const API_BASE_URL =
 export const MEDIA_BASE_URL =
   process.env.NEXT_PUBLIC_MEDIA_URL || "http://localhost:8001";
 
+export const STUDIO_KEY_STORAGE = "movie_studio_access_key";
+
+export function getStudioKey(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(STUDIO_KEY_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStudioKey(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (key.trim()) {
+      window.localStorage.setItem(STUDIO_KEY_STORAGE, key.trim());
+    } else {
+      window.localStorage.removeItem(STUDIO_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function withStudioKey(url: string): string {
+  const key = getStudioKey();
+  if (!key) return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}studio_key=${encodeURIComponent(key)}`;
+}
+
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
   const res = await fetch(url, {
@@ -114,7 +145,7 @@ export async function updateScript(projectId: number, scriptText: string, script
 }
 
 // Voice
-export async function generateVoice(projectId: number, speaker: string = "vipul_hi_social", pace: number = 1.05): Promise<{ success: boolean; project: Project }> {
+export async function generateVoice(projectId: number, speaker: string = "vipul_hi_social", pace: number = 1.02): Promise<{ success: boolean; project: Project }> {
   return request<{ success: boolean; project: Project }>(`/projects/${projectId}/generate-voice`, {
     method: "POST",
     body: JSON.stringify({ speaker, pace }),
@@ -122,7 +153,7 @@ export async function generateVoice(projectId: number, speaker: string = "vipul_
 }
 
 export function getVoiceAudioUrl(projectId: number): string {
-  return `${API_BASE_URL}/projects/${projectId}/voice-audio?t=${Date.now()}`;
+  return withStudioKey(`${API_BASE_URL}/projects/${projectId}/voice-audio?t=${Date.now()}`);
 }
 
 // Trailers
@@ -204,7 +235,7 @@ export async function updateThumbnailEnding(projectId: number): Promise<{ succes
 }
 
 export function getThumbnailImageUrl(projectId: number): string {
-  return `${API_BASE_URL}/projects/${projectId}/thumbnail-image?t=${Date.now()}`;
+  return withStudioKey(`${API_BASE_URL}/projects/${projectId}/thumbnail-image?t=${Date.now()}`);
 }
 
 // Video Composition
@@ -227,7 +258,7 @@ export async function composeVideo(
 }
 
 export function getVideoStreamUrl(projectId: number): string {
-  return `${API_BASE_URL}/projects/${projectId}/video-stream?t=${Date.now()}`;
+  return withStudioKey(`${API_BASE_URL}/projects/${projectId}/video-stream?t=${Date.now()}`);
 }
 
 // 1-Click Auto-Pilot End-to-End Pipeline

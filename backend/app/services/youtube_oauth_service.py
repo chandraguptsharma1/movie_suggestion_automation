@@ -37,6 +37,9 @@ class YouTubeOAuthService:
         temporary.replace(path)
 
     def config(self):
+        if not self.client_secret_path.is_file() and settings.youtube_client_secret_json:
+            parsed_secret = json.loads(settings.youtube_client_secret_json)
+            self._write(self.client_secret_path, parsed_secret)
         if not self.client_secret_path.is_file():
             raise ValueError('Google OAuth client JSON setup is required on this backend.')
         data = json.loads(self.client_secret_path.read_text('utf-8'))
@@ -47,9 +50,9 @@ class YouTubeOAuthService:
             f'http://localhost:{settings.port}/api/youtube/oauth/callback'])[0]
 
     def begin(self, project_id, origin):
-        parsed = urlsplit(origin)
-        if parsed.scheme not in ('http', 'https') or parsed.hostname not in ('localhost', '127.0.0.1'):
-            raise ValueError('Connect YouTube from the local application browser.')
+        from app.routes.youtube_security import is_trusted_origin
+        if not is_trusted_origin(origin):
+            raise ValueError('Connect YouTube from the local application browser or configured origin.')
         config = self.config()
         redirect = self.redirect_uri()
         self._ensure_listener(redirect)

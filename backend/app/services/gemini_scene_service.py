@@ -2,15 +2,18 @@ import json
 import hashlib
 import math
 from io import BytesIO
-from PIL import Image, ImageStat
+from PIL import Image, ImageDraw, ImageStat
 import logging
 import os
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from app.config import settings
+from app.services.gemini_key_service import gemini_keys, can_switch_key
+from app.services.openrouter_service import openrouter_service
 
 logger = logging.getLogger(__name__)
 
@@ -70,17 +73,19 @@ def timestamp_to_seconds(ts: str) -> float:
 
 class GeminiSceneService:
     def __init__(self):
-        self.api_key = settings.gemini_api_key
         self.model = settings.gemini_model or "gemini-3.5-flash"
 
     def _call_gemini_json(self, prompt: str, video_path: Optional[str] = None) -> List[Dict[str, Any]]:
         """Analyze actual uploaded video; never invent visual timestamps from text alone."""
-        if not self.api_key or genai is None:
+        if not gemini_keys.configured() or genai is None:
             raise ValueError("GEMINI_API_KEY is not configured.")
 
         if not video_path or not Path(video_path).is_file():
             raise ValueError("A real trailer file is required for visual scene analysis.")
-        client = genai.Client(api_key=self.api_key, http_options={"timeout": 120000})
+        return gemini_keys.run(lambda key: self._analyze_video_with_key(prompt, video_path, key), scope='video:' + self.model)
+
+    def _analyze_video_with_key(self, prompt, video_path, key):
+        client = genai.Client(api_key=key, http_options={"timeout": 120000})
         uploaded_file = None
         try:
             analysis_path = video_path
@@ -110,9 +115,9 @@ class GeminiSceneService:
 
             models = [
                 self.model,
-                "gemini-3.5-flash",
                 "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite",
+                "gemini-3.5-flash",
                 "gemini-3.1-flash-lite-preview",
                 "gemini-2.5-flash",
             ]
@@ -127,10 +132,12 @@ class GeminiSceneService:
                     if text:
                         break
                 except Exception as exc:
-                    logger.warning("Gemini video scene model %s failed: %s", m, exc)
+                    if can_switch_key(exc):
+                        raise
+                    logger.warning("Gemini video scene model %s failed (%s)", m, type(exc).__name__)
                     last_err = exc
             else:
-                raise RuntimeError(f"All Gemini video scene models failed: {last_err}")
+                raise RuntimeError('All Gemini scene models failed. Check model access.') from last_err
             if "```json" in text:
                 text = text.split("```json")[1].split("```")[0].strip()
             elif "```" in text:
@@ -154,6 +161,88 @@ class GeminiSceneService:
         end = min(duration - 0.1, duration * 0.88)
         return start, max(start, end)
 
+    def _select_scenes_with_openrouter(
+        self,
+        movie_title: str,
+        trailer_path: str,
+        trailer_duration: float,
+        target_duration: float,
+        slot_number: int,
+        story_context: str = "",
+        why_to_watch: str = "",
+    ) -> List[Dict[str, Any]]:
+        """Select trailer scenes via OpenRouter vision over a timestamped contact sheet."""
+        safe_start, safe_end = self._safe_range(trailer_duration)
+        usable = safe_end - safe_start
+        if usable < 2.0:
+            return []
+        num_scenes = max(1, min(16, math.ceil(target_duration / 3.5)))
+        timestamps = [safe_start + max(0.0, usable - 2.0) * i / 23 for i in range(24)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sheet = Image.new("RGB", (1600, 1320), "#101621")
+            draw = ImageDraw.Draw(sheet)
+            for index, ts in enumerate(timestamps):
+                frame = Path(tmpdir) / f"frame_{index}.jpg"
+                subprocess.run(
+                    [settings.ffmpeg_binary, "-v", "error", "-y", "-ss", str(ts), "-i", trailer_path,
+                     "-frames:v", "1", "-vf", "scale=400:190:force_original_aspect_ratio=decrease", str(frame)],
+                    capture_output=True, check=True, timeout=30,
+                )
+                with Image.open(frame) as image:
+                    image.thumbnail((400, 190))
+                    x, y = (index % 4) * 400, (index // 4) * 220
+                    sheet.paste(image, (x + (400 - image.width) // 2, y + 25))
+                    draw.text((x + 8, y + 5), f"FRAME {index} | {ts:.2f}s", fill="white")
+            sheet_path = Path(tmpdir) / "contact_sheet.jpg"
+            sheet.save(sheet_path, quality=88)
+
+            prompt = f"""You are an elite cinema trailer editor for YouTube Shorts.
+This is a timestamped contact sheet from the trailer of "{movie_title}".
+Story Context: {story_context[:250]}
+Key Selling Point: {why_to_watch[:200]}
+
+Pick {num_scenes} distinct frames (by frame_id 0-23) showing high-energy action, emotion, character reveals, or suspense.
+NEVER select studio logos, rating cards, title cards, black screens, or near-duplicate shots.
+Reject promotional lettering anywhere in the FULL clip, including its first/last frames: THIS SUMMER, COMING SOON, release dates, IN THEATERS, film titles and credit cards. A clean midpoint is insufficient.
+Return ONLY valid JSON object:
+{{"scenes":[{{"frame_id":0,"scene_type":"hook","visual_energy":"high","reason":"Short visual description"}}]}}
+Allowed scene_type values: "hook", "story_setup", "danger_suspense", "action_peak"."""
+            data = openrouter_service.json(prompt, [sheet_path])
+
+        raw = data.get("scenes") if isinstance(data, dict) else data
+        if not isinstance(raw, list):
+            return []
+        clip_len = min(4.8, max(2.8, target_duration / max(1, num_scenes)))
+        valid_scenes, seen = [], set()
+        for sc in raw:
+            if not isinstance(sc, dict):
+                continue
+            fid = sc.get("frame_id")
+            if type(fid) is not int or not 0 <= fid < len(timestamps) or fid in seen:
+                continue
+            seen.add(fid)
+            ts = timestamps[fid]
+            st = max(safe_start, min(ts - 1.2, safe_end - 2.5))
+            en = min(safe_end, st + clip_len)
+            dur = round(en - st, 2)
+            if dur < 2.0 or any(st < s["end_seconds"] and en > s["start_seconds"] for s in valid_scenes):
+                continue
+            valid_scenes.append({
+                "slot": slot_number,
+                "movie_title": movie_title,
+                "source_video_path": trailer_path,
+                "start": seconds_to_timestamp(st),
+                "end": seconds_to_timestamp(en),
+                "start_seconds": round(st, 2),
+                "end_seconds": round(en, 2),
+                "duration_seconds": dur,
+                "scene_type": sc.get("scene_type") or "action_peak",
+                "visual_energy": sc.get("visual_energy") or "high",
+                "reason": str(sc.get("reason") or f"Scene from {movie_title}")[:180],
+                "selection_method": "openrouter_vision",
+            })
+        return valid_scenes
+
     def select_scenes_for_movie(
         self,
         movie_title: str,
@@ -164,14 +253,30 @@ class GeminiSceneService:
         why_to_watch: str = "",
     ) -> List[Dict[str, Any]]:
         """
-        Uses Gemini to pick short candidate scenes from a single movie trailer
-        matching the target spotlight duration without studio logos or end credits.
+        Uses OpenRouter vision (or Gemini fallback) to pick short candidate scenes
+        from a single movie trailer matching the target spotlight duration without studio logos.
         """
         trailer_duration = get_video_duration(trailer_path)
         safe_start, safe_end = self._safe_range(trailer_duration)
         if safe_end - safe_start < 1:
             return []
         num_scenes = max(1, min(30, math.ceil(target_duration / 3.5)))
+
+        if openrouter_service.keys.configured() and Path(trailer_path).is_file():
+            try:
+                openrouter_scenes = self._select_scenes_with_openrouter(
+                    movie_title=movie_title,
+                    trailer_path=trailer_path,
+                    trailer_duration=trailer_duration,
+                    target_duration=target_duration,
+                    slot_number=slot_number,
+                    story_context=story_context,
+                    why_to_watch=why_to_watch,
+                )
+                if openrouter_scenes:
+                    return openrouter_scenes
+            except Exception as or_exc:
+                logger.warning("OpenRouter scene selection failed for %s: %s. Falling back.", movie_title, or_exc)
 
         prompt = f"""You are an elite cinema trailer editor and viral YouTube Shorts creator.
 Analyze the 16:9 trailer for the movie: "{movie_title}".
@@ -185,6 +290,7 @@ Key Selling Point: {why_to_watch[:200]}
 
 CRITICAL SCENE RULES:
 1. NEVER select studio logos, distributor cards, age-rating cards, title cards, or black screens.
+   Check the whole requested interval, including transitions. Exclude THIS SUMMER, COMING SOON, release-date text, film titles and credit cards anywhere in a clip.
 2. Select high-energy, eye-catching, action, suspense, or emotional reveal scenes.
 3. Each scene MUST be between 2.5 and 5.0 seconds.
 4. Total duration of scenes must be very close to {round(target_duration, 1)} seconds.
@@ -293,8 +399,10 @@ Return ONLY valid JSON:
         return hashlib.sha256(json.dumps(sorted(set(rows))).encode()).hexdigest()[:20]
 
     def selection_is_current(self, project):
+        from app.services.trailer_card_guard import VERSION
         signature = self._source_signature(project.get("source_videos_json") or [])
-        return any(s.get("source_signature") == signature for s in project.get("scenes_json") or [])
+        scenes = project.get("scenes_json") or []
+        return bool(scenes) and all(s.get("source_signature") == signature and s.get('promo_guard_version') == VERSION for s in scenes)
 
     def _frame_quality(self, path, seconds):
         """Reject black/flat frames and provide a small hash for repeat-shot detection."""
@@ -365,7 +473,7 @@ Return ONLY valid JSON:
                         source_url=source.get("origin_url") or source.get("url") or "", trailer_index=trailer_index,
                         source_signature=signature)
                 # Prefer AI's high-energy candidates; retain chronological variety within each source.
-                candidates.sort(key=lambda s: (s.get("selection_method") != "gemini_video",
+                candidates.sort(key=lambda s: (s.get("selection_method") not in ("openrouter_vision", "gemini_video"),
                     s.get("scene_type") != "hook", s.get("visual_energy") != "high", s["start_seconds"]))
                 groups.append(candidates)
             selected, hashes = [], []
@@ -379,6 +487,9 @@ Return ONLY valid JSON:
                                candidate["start_seconds"] < s["end_seconds"] and
                                candidate["end_seconds"] > s["start_seconds"] for s in selected):
                             continue
+                        from app.services.trailer_card_guard import trailer_card_guard, VERSION
+                        if not trailer_card_guard.is_clean_clip(candidate['source_video_path'],candidate['start_seconds'],candidate['duration_seconds']):
+                            continue
                         good, digest = self._frame_quality(candidate["source_video_path"],
                             (candidate["start_seconds"] + candidate["end_seconds"]) / 2)
                         if not good or (digest is not None and any((digest ^ old).bit_count() <= 5 for old in hashes)):
@@ -390,6 +501,7 @@ Return ONLY valid JSON:
                         candidate["end"] = seconds_to_timestamp(candidate["end_seconds"])
                         candidate["duration_seconds"] = round(length, 3)
                         candidate["quality_checked"] = digest is not None
+                        candidate['promo_guard_version'] = VERSION
                         selected.append(candidate)
                         used += length
                         if digest is not None:

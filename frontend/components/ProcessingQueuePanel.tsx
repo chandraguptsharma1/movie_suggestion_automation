@@ -26,6 +26,7 @@ export function ProcessingQueuePanel() {
     <div><h2 className="text-xl font-bold text-white">Processing queue</h2>
       <p className="mt-2 text-sm text-slate-400">One movie → one Cinematic Short. Select movies in Movie Search; each starts automatically after the previous one finishes. Keep the backend running.</p>
       <p className="mt-1 text-xs text-slate-500">Failed movies stay here for retry; the next movie continues. Publishing follows after the video is ready.</p></div>
+    {loaded && <p className="text-sm text-slate-300">{items.filter(i => i.state === 'COMPLETED').length} ready · {items.filter(i => i.state === 'RUNNING').length} running · {items.filter(i => i.state === 'QUEUED').length} queued · {items.filter(i => i.state === 'FAILED' && !i.project_missing).length} failed · {items.filter(i => i.project_missing).length} deleted projects</p>}
     <div className="rounded-xl border border-white/[.08] bg-slate-950/50 p-3 sm:p-4">
       {current && <p className="mb-3 truncate text-xs font-semibold text-slate-200">{current.title} {current.year && `(${current.year})`}</p>}
       <AutoPilotFlow progress={current?.progress} message={current?.step} state={current?.state} showPublishing />
@@ -39,13 +40,13 @@ export function ProcessingQueuePanel() {
       {item.state === 'RUNNING' && <><p className="mt-2 text-sm text-slate-300">{item.step}</p><progress aria-label={`${item.title} processing`} value={item.progress} max={100} className="mt-3 w-full accent-rose-500" /></>}
       {item.error && <p className="mt-2 break-words text-sm text-rose-300">{item.error}</p>}
       <div className="mt-3 flex flex-wrap gap-4 text-sm font-semibold">
-        {item.project_id && <Link className="text-rose-300 underline" href={`/studio?project=${item.project_id}`}>Open movie</Link>}
+        {item.project_id && !item.project_missing && <Link className="text-rose-300 underline" href={`/studio?project=${item.project_id}`}>Open movie</Link>}
         {item.state === 'FAILED' && <button disabled={busy === item.id} className="text-amber-200 underline disabled:opacity-50" onClick={async () => {
           setBusy(item.id); setError('');
-          try { await retryQueueItem(item.id); setItems(await fetchQueue()); }
+          try { await retryQueueItem(item.id, item.project_missing); setItems(await fetchQueue()); }
           catch (err) { setError(err instanceof Error ? err.message : 'Retry failed'); }
           finally { setBusy(null); }
-        }}>Retry this movie</button>}
+        }}>{busy === item.id ? 'Queuing…' : item.project_missing ? 'Recreate & retry' : 'Retry this movie'}</button>}
       </div>
     </article>)}</div>
   </section>;

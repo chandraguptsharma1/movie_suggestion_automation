@@ -37,7 +37,7 @@ class UpdateScriptRequest(BaseModel):
 
 class GenerateVoiceRequest(BaseModel):
     speaker: Optional[str] = "vipul_hi_social"
-    pace: Optional[float] = 1.05
+    pace: Optional[float] = 1.02
 
 
 class DownloadTrailerRequest(BaseModel):

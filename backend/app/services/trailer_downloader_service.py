@@ -18,6 +18,8 @@ class TrailerDownloaderService:
         project_id: int,
         movie_title: str = "trailer",
         label: str = "",
+        *,
+        narration_only: bool = False,
     ) -> Dict[str, Any]:
         safe_title = re.sub(r"[^a-zA-Z0-9_\-]+", "_", movie_title or "trailer")[:30].strip("_") or "trailer"
         file_label = label or f"{safe_title}_{uuid.uuid4().hex[:6]}"
@@ -52,6 +54,12 @@ class TrailerDownloaderService:
             "extractor_retries": 2,
             "socket_timeout": 15,
         }
+        if narration_only:
+            # The finished Short uses its own narration. Prefer a single
+            # direct MP4 so an audio stream or segmented merge cannot delay it.
+            ydl_opts["format"] = ("bestvideo[height<=1080][ext=mp4][protocol=https]/"
+                                  "best[height<=1080][ext=mp4][protocol=https]/"
+                                  "best[height<=720][ext=mp4]/bestvideo[height<=720][ext=mp4]")
         # Node is available locally but yt-dlp only enables Deno by default.
         node_binary = shutil.which("node")
         if node_binary:

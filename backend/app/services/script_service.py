@@ -3,6 +3,9 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 from app.config import settings
+from app.services.review_delivery import NATURAL_SCRIPT_GUIDANCE
+from app.services.gemini_key_service import generate_content, gemini_keys, can_switch_key
+from app.services.openrouter_service import openrouter_service
 
 logger = logging.getLogger(__name__)
 
@@ -14,13 +17,12 @@ except ImportError:
 
 class ScriptService:
     def __init__(self):
-        self.api_key = settings.gemini_api_key
         self.model = settings.gemini_model
         models = [
             self.model,
-            "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
+            "gemini-3.5-flash",
             "gemini-3.1-flash-lite-preview",
             "gemini-2.5-flash",
         ]
@@ -28,23 +30,32 @@ class ScriptService:
         self.candidate_models = [m for m in models if m and not (m in seen or seen.add(m))]
 
     def _call_gemini(self, prompt: str) -> str:
-        if not self.api_key or genai is None:
-            raise ValueError("GEMINI_API_KEY is required to generate script.")
+        if openrouter_service.keys.configured():
+            try:
+                text = openrouter_service.text(prompt, json_mode=True)
+                if text:
+                    return text
+            except Exception as exc:
+                logger.warning("OpenRouter script generation failed (%s); falling back to Gemini.", type(exc).__name__)
 
-        client = genai.Client(api_key=self.api_key)
+        if not gemini_keys.configured() or genai is None:
+            raise ValueError("OPENROUTER_API_KEYS or GEMINI_API_KEY is required to generate script.")
+
         last_err = None
         for m in self.candidate_models:
             try:
-                response = client.models.generate_content(
+                response = generate_content(genai,
                     model=m,
                     contents=prompt,
                 )
                 if response and response.text:
                     return response.text
             except Exception as e:
-                logger.warning("Gemini model %s failed: %s", m, e)
+                if can_switch_key(e):
+                    raise
+                logger.warning("Gemini model %s failed (%s)", m, type(e).__name__)
                 last_err = e
-        raise RuntimeError(f"All Gemini models failed: {last_err}")
+        raise RuntimeError('All Gemini script models failed. Check model access and backend configuration.') from last_err
 
     def generate_shorts_script(
         self,
@@ -53,6 +64,8 @@ class ScriptService:
         audience_reviews: Optional[Dict[str, Any]] = None,
         creator_notes: str = "",
     ) -> Dict[str, Any]:
+        if not movies:
+            raise ValueError("Select at least one movie before generating a script.")
         count = len(movies)
         movie_descriptions = []
         insights = []
@@ -60,8 +73,9 @@ class ScriptService:
         for i, m in enumerate(movies, start=1):
             title = m.get("title") or f"Movie {i}"
             year = m.get("year") or ""
-            overview = str(m.get("overview") or "")[:250]
-            movie_descriptions.append(f"Movie #{i}: '{title}' ({year})\n   Story Premise: {overview}")
+            overview = str(m.get("overview") or "")[:1000]
+            genres = ", ".join(str(genre) for genre in (m.get("genres") or []))
+            movie_descriptions.append(f"Movie #{i}: '{title}' ({year})\n   Genres: {genres}\n   Story Premise: {overview}")
 
             t_id = str(m.get("tmdb_id") or title)
             revs = (audience_reviews or {}).get(t_id) or []
@@ -69,11 +83,11 @@ class ScriptService:
                 snippets = [re.sub(r"[\"']", "", r.get("snippet", ""))[:120] for r in revs[:2]]
                 insights.append(f"- '{title}': Praise: {' | '.join(snippets)}")
             else:
-                insights.append(f"- '{title}': Known for extreme tension, incredible plot twists, and high suspense.")
+                insights.append(f"- '{title}': Use only the supplied premise and genre. Do not invent praise, twists or suspense.")
 
         movie_count_str = f"the movie '{movies[0].get('title')}'" if count == 1 else f"{count} movies"
         spotlight_timing_str = (
-            "- Movie Spotlight: 1 movie, detailed ~45-50s deep-dive with gripping plot build-up and climax excitement."
+            "- Movie Spotlight: 1 movie, a spoiler-free premise and a specific reason to watch, matching the actual genre."
             if count == 1
             else f"- Movie Spotlights: {count} movies, perfectly proportioned for total 50-60s."
         )
@@ -81,23 +95,8 @@ class ScriptService:
         prompt = f"""You are the expert viral YouTube Shorts movie reviewer and scriptwriter for Reely Bee.
 Your job is to write a high-retention 50 to 60 SECOND YouTube Shorts script in Devanagari Hindi (देवनागरी हिंदी लिपि) for {movie_count_str}.
 
-CRITICAL REQUIREMENT FOR VOICE GENERATION (SARVAM AI TTS):
-Sarvam AI's neural TTS engine (Bulbul model) is natively trained on Devanagari script.
-To guarantee 100% accurate, natural, and glitch-free Indian pronunciation without robotic stuttering:
-- The spoken script (full_script, hook, movie_spotlights, outro) MUST be generated in pure Devanagari Hindi (देवनागरी हिंदी).
-- DO NOT write English or Hinglish in Latin script inside the spoken script.
-- Common cinematic terms MUST be written phonetically in Devanagari:
-  * "माइंड-ब्लोइंग" (not mind-blowing)
-  * "क्लाइमेक्स" (not climax)
-  * "सस्पेंस थ्रिलर" (not suspense thriller)
-  * "ट्विस्ट" / "ट्विस्ट्स" (not twist)
-  * "साइकोलॉजिकल" (not psychological)
-  * "सुपरनैचुरल" (not supernatural)
-  * "हॉरर" (not horror)
-  * "खतरनाक" (not dangerous)
-  * "ट्रस्ट मी" (not trust me)
-  * "दिमाग हिला देने वाला" (not mind-bending)
-  * "मूवी" / "फिल्म" (not movie/film)
+APPROVED SCRIPT AND VOICE STYLE:
+{NATURAL_SCRIPT_GUIDANCE}
 
 Target Project: "{project_title}"
 Total Movies: {count}
@@ -110,15 +109,15 @@ Total Movies: {count}
 {chr(10).join(insights)}
 
 ### STRICT STYLE & CONTENT RULES:
-1. LANGUAGE & SCRIPT (DEVANAGARI HINDI ONLY):
-   - Spoken text (full_script, hook, movie spotlights, outro) MUST be in conversational Devanagari Hindi (हिंदी लिपि).
-   - Conversational, high-energy spoken tone (जैसे एक दोस्त दूसरे दोस्त को फुल एक्साइटमेंट और जोश में बता रहा हो).
-   - Natural spoken transitions: "सोचो अगर...", "और भाई...", "लेकिन असली ट्विस्ट यह है...", "पर असली खेल तब शुरू होता है जब...".
+1. LANGUAGE & SCRIPT (NATURAL HINDI WITH ENGLISH NAMES):
+   - Spoken text (full_script, hook, movie spotlights, outro) MUST use conversational Devanagari Hindi, with genuine English words and names in Latin script.
+   - Match the approved conversational voice-note sample above; enthusiasm comes from specific reasons to watch, not trailer narration.
+   - Use natural complete sentences and transitions; no formulaic suspense phrases or forced bhai in every section.
 
 2. STRUCTURE FOR EVERY MOVIE (STORY + DEKHNE KI WAJAH):
    Har movie ke spotlight me do cheezein clearly honi chahiye:
    a) MOVIE KI STORY: Film ka core concept, plot premise, danger ya mystery fast and gripping style me explain karein (NO spoilers).
-   b) MOVIE DEKHNE KI WAJAH: Film dekhne ki solid wajah (jaise mind-blowing twist, edge-of-the-seat suspense, crazy climax).
+   b) MOVIE DEKHNE KI WAJAH: Film ki do specific khaasiyatein aur unka viewer payoff batayein: unique concept, inventive action, comedy, emotional family bond, visual world, mystery, ya character journey, whichever is supported. Clearly explain who will enjoy it and why they should watch it. Film ke actual genre aur supplied premise se wajah dein. Comedy, animation aur romance ko zabardasti thriller na banayein. Facts, ratings aur plot twists invent na karein.
 
 3. ABSOLUTELY NO OTT / PLATFORM MENTIONS:
    - Kisi bhi OTT platform (Netflix, Prime Video, Hotstar, JioCinema, OTT) ka naam BILKUL NA LEIN.
@@ -126,10 +125,18 @@ Total Movies: {count}
 4. ABSOLUTELY NO "LOG KYA KEH RAHE HAIN" / AUDIENCE QUOTES:
    - Script me ye BILKUL NAHI BOLNA hai ki "Log keh rahe hain...", "Public reaction hai...". Script me personal confident voice me baat karein.
 
-5. STRICT TIMING (50 to 60 SECONDS / ~120-140 HINDI WORDS TOTAL):
-   - Opening Hook (3-5 seconds / 15-20 words in Hindi).
+5. STRICT TIMING (50 to 60 SECONDS / ~110-135 HINDI WORDS TOTAL):
+   - Opening Hook (3-5 seconds / 6-10 words in Hindi).
    {spotlight_timing_str}
-   - Outro (3-5 seconds / 10-15 words in Hindi call to action).
+   - Outro (3-5 seconds / 6-10 words in Hindi call to action).
+
+6. SPEECH DELIVERY:
+   - Use short complete sentences, normally 6-14 words, with natural Hindi word order.
+   - Use commas for quick breath pauses, a question to spark curiosity, and an occasional exclamation for an exciting payoff. Keep momentum between sentences. Avoid drawn-out ellipses and sleepy introductions.
+   - Spell numbers and years as spoken Hindi words. Keep genuine English movie names and terms in Latin script for natural Vipul pronunciation.
+   - No emotion tags, stage directions, headings, bullets, timestamps, emojis or Markdown inside spoken text.
+   - Never repeat the hook or recommendation. full_script must contain hook, each script_lines, and outro exactly once, in order.
+   - Make the hook, film highlights and final recommendation sound excited and inviting. Match the emotion to the genre, with playful energy for comedy and animated films and rising anticipation for thrillers. Keep claims grounded in the supplied plot.
 
 ### Output JSON Format:
 Respond STRICTLY with valid JSON (inside ```json ... ```):
@@ -148,37 +155,48 @@ Respond STRICTLY with valid JSON (inside ```json ... ```):
   "outro": "Closing 3-5s call to action in Devanagari Hindi",
   "full_script": "Full combined spoken script in Devanagari Hindi (Hook + Movie Spotlights + Outro) formatted for Sarvam AI voiceover",
   "hinglish_script": "Optional Romanized Hinglish script for creator reference",
-  "youtube_title": "Punchy YouTube Shorts Title with #Shorts (under 70 chars)",
-  "youtube_description": "Short description for YouTube with movie list and hashtags",
-  "tags": ["Movie Review", "Hollywood Movies in Hindi", "Top Movies", "Shorts"],
+  "youtube_title": "Exact searchable movie names or accurate list topic first, Hindi Review, then one truthful hook; under 70 chars; no hashtag stuffing",
+  "youtube_description": "Unique natural Hindi summary opening with movie names; accurate highlights/reasons to watch from supplied facts; at most 3 relevant hashtags; no keyword lists, repetition, invented availability or placeholder links",
+  "tags": [],
   "hashtags": ["#Shorts", "#MovieReview", "#BestMovies"],
   "thumbnail_text": "3-5 word bold English hook for thumbnail (STRICTLY IN ENGLISH, e.g. 'SUPER ADDICTIVE MASTERPIECES')",
   "bgm_style": "Fast Dark Synthwave / Suspense Pulse"
 }}
 """
-        response_text = self._call_gemini(prompt)
-        cleaned = response_text
-        if "```json" in cleaned:
-            cleaned = cleaned.split("```json")[1].split("```")[0].strip()
-        elif "```" in cleaned:
-            cleaned = cleaned.split("```")[1].split("```")[0].strip()
+        for attempt in range(3):
+            response_text = self._call_gemini(prompt).strip()
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", response_text, flags=re.IGNORECASE).strip()
+            try:
+                data = json.loads(cleaned)
+                return self._validate_spoken_script(data, count)
+            except (ValueError, TypeError, AttributeError) as exc:
+                if attempt == 2:
+                    raise ValueError(f"Script could not be prepared for narration: {exc}") from exc
+                prompt += f"\nPrevious output failed validation: {exc}. Return corrected complete JSON."
 
-        try:
-            data = json.loads(cleaned)
-        except Exception:
-            data = {
-                "hook": "",
-                "movie_spotlights": [],
-                "outro": "",
-                "full_script": response_text.strip(),
-                "youtube_title": f"{project_title} #Shorts",
-                "youtube_description": "Watch these top movies! #Shorts",
-                "tags": ["Shorts", "Movie Review"],
-                "hashtags": ["#Shorts"],
-                "thumbnail_text": "TOP MOVIES",
-                "bgm_style": "Dramatic Suspense",
-            }
-
+    def _validate_spoken_script(self, data: Dict[str, Any], movie_count: int) -> Dict[str, Any]:
+        if not isinstance(data, dict):
+            raise ValueError("Expected a script JSON object.")
+        spotlights = data.get("movie_spotlights")
+        if not isinstance(spotlights, list) or len(spotlights) != movie_count:
+            raise ValueError("Include one spoken spotlight for each selected movie.")
+        sections = [data.get("hook")]
+        sections.extend(spotlight.get("script_lines") for spotlight in spotlights)
+        sections.append(data.get("outro"))
+        for section in sections:
+            if not isinstance(section, str) or not section.strip():
+                raise ValueError("Hook, spotlight lines and outro must contain spoken text.")
+            if re.search(r"[0-9\[\]*#`]|https?://", section):
+                raise ValueError("Use spoken Devanagari words, with English names allowed, without digits or director tags.")
+            if not re.search(r"[\u0900-\u097f]", section):
+                raise ValueError("Narration must contain Hindi speech.")
+        if len(set(section.strip() for section in sections)) != len(sections):
+            raise ValueError("Do not repeat a spoken section.")
+        # Build the voice track from the same sections shown in the script editor.
+        data["full_script"] = "\n".join(section.strip() for section in sections)
+        word_count = len(data["full_script"].split())
+        if not 100 <= word_count <= 140:
+            raise ValueError(f"Narration has {word_count} words. Keep it between 100 and 140 words.")
         return data
 
 

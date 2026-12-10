@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import project_repo
 from app.models.schemas import GenerateVoiceRequest
-from app.services.sarvam_tts_service import sarvam_tts_service
+from app.services.tts_service import tts_service
 
 router = APIRouter(prefix="/projects", tags=["Voice"])
 
@@ -22,11 +22,11 @@ def generate_voice(project_id: int, payload: GenerateVoiceRequest) -> Dict[str, 
 
     out_file = settings.audio_dir / f"project_{project_id}" / "voice.mp3"
     try:
-        res = sarvam_tts_service.generate_audio(
+        res = tts_service.generate_audio(
             text=script_text,
             output_path=str(out_file),
             speaker=payload.speaker or "vipul_hi_social",
-            pace=payload.pace or 1.05,
+            pace=payload.pace or 1.02,
         )
         updated = project_repo.update(
             project_id,

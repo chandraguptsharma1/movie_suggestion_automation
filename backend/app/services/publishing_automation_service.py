@@ -70,7 +70,7 @@ class PublishingAutomation:
         title = str(script.get('youtube_title') or project['movies_json'][0]['title'] + ' | Hindi Movie Review #Shorts')
         defaults = {'title': title[:100], 'description': script.get('youtube_description') or
                     f"Cinematic Hindi movie review of {project['movies_json'][0]['title']}.\n#Shorts #MovieReview",
-                    'tags': script.get('tags') or script.get('youtube_tags') or ['Shorts', 'Movie Review', 'Hindi Review'],
+                    'tags': [],
                     'category_id': '24', 'made_for_kids': False}
         body = self.uploader.metadata(payload or defaults)
         # Store a validated request, with the channel's review audience/category defaults.
@@ -147,7 +147,8 @@ class PublishingAutomation:
                     self.update(pid, 'PUBLISHED', 'Published. Agent continues checking Studio for later claims.', 3600)
                     return
                 if job['state'] == 'SCHEDULED':
-                    self.update(pid, 'SCHEDULED', 'Scheduled at 6:30 PM IST. Agent continues checking Studio.', 900)
+                    slots = {'fan_theory': '8:30 PM', 'evening': '6:30 PM'}.get(job.get('schedule_slot'), '12:30 PM / 6:30 PM')
+                    self.update(pid, 'SCHEDULED', f'Scheduled in a {slots} IST slot. Agent continues checking Studio.', 900)
                     return
                 if not job.get('processed'):
                     self.update(pid, 'PROCESSING', 'YouTube is processing the upload; automatic recheck pending.', 120)
@@ -166,7 +167,8 @@ class PublishingAutomation:
                 if result['state'] != 'SCHEDULED':
                     raise ValueError(result.get('error') or 'YouTube has not confirmed the schedule.')
                 self.uploader.mark_agent_review(pid, evidence)
-                self.update(pid, 'SCHEDULED', 'Verified in Studio and scheduled for the next available 6:30 PM IST slot.', 900)
+                slots = {'fan_theory': '8:30 PM', 'evening': '6:30 PM'}.get(result.get('schedule_slot'), '12:30 PM / 6:30 PM')
+                self.update(pid, 'SCHEDULED', f'Verified in Studio and scheduled for the next available {slots} IST slot.', 900)
             except Exception as exc:
                 logger.warning('Publishing automation project %s: %s', pid, self.uploader._error_message(exc))
                 self.update(pid, 'RETRY_PENDING', self.uploader._error_message(exc), min(900, 60 * 2 ** min(row['attempts'], 4)))
