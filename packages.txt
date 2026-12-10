@@ -1,0 +1,9 @@
+ffmpeg
+nodejs
+libgl1
+libglib2.0-0
+fontconfig
+fonts-dejavu-core
+fonts-freefont-ttf
+fonts-noto-core
+fonts-liberation

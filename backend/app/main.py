@@ -69,10 +69,13 @@ _AUTH_EXEMPT_PATHS = {
 
 @app.middleware("http")
 async def studio_access_middleware(request: Request, call_next):
+    path = request.url.path
+    is_protected_prefix = path.startswith("/api/") or path.startswith("/storage/") or path == "/storage"
     if (
         settings.studio_access_key
         and request.method != "OPTIONS"
-        and request.url.path not in _AUTH_EXEMPT_PATHS
+        and is_protected_prefix
+        and path not in _AUTH_EXEMPT_PATHS
         and not has_valid_studio_key(request)
     ):
         return JSONResponse(status_code=401, content={"detail": "Studio access key required."})

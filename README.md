@@ -1,10 +1,11 @@
 ---
-title: Movie Suggestion Studio
+title: Movie Studio Backend
 emoji: 🎬
 colorFrom: red
 colorTo: amber
-sdk: docker
-app_port: 7860
+sdk: gradio
+app_file: app.py
+pinned: false
 ---
 
 # Movie Suggestion Automation & Group Shorts Studio
