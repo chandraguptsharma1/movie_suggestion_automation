@@ -2,9 +2,9 @@
 title: Movie Studio Backend
 emoji: 🎬
 colorFrom: red
-colorTo: amber
+colorTo: yellow
 sdk: gradio
-app_file: app.py
+app_file: hf_space_app.py
 pinned: false
 ---
 
